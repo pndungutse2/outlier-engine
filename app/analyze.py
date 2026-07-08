@@ -12,8 +12,13 @@ each format class (long-form vs Short), we:
   4. Score every recent video in the group against that baseline and persist an
      OutlierScore row per video.
 
-Baselines and scores are append-only: each run adds rows. The /outliers read
-returns only the latest score per video (see app.api).
+Two metrics run side by side, each its own baseline + score rows:
+  - "views"    -> raw view count        -> method="median_ratio_v1"
+  - "velocity" -> views-per-day (age-normalized) -> method="velocity_v1"
+The velocity metric can flag a young breakout that raw views structurally can't.
+
+Baselines and scores are append-only: each run adds rows. Reads take the latest
+score per (video, method) — see app.api.
 """
 
 import logging
@@ -23,16 +28,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ChannelBaseline, OutlierScore, StatSnapshot, Video
-from app.scoring import compute_baseline, score_video
+from app.scoring import compute_baseline, score_video, views_per_day
 
 logger = logging.getLogger("uvicorn.error")
 
-METHOD = "median_ratio_v1"
+# metric -> method label stored on OutlierScore
+METHODS = {"views": "median_ratio_v1", "velocity": "velocity_v1"}
 
 # Windowing defaults (days). Persisted on each baseline row for auditability.
 BASELINE_WINDOW_DAYS = 90   # only videos published within this trailing window join the pool
 BASELINE_MIN_AGE_DAYS = 7   # ...and old enough for views to have settled
 SCORE_WINDOW_DAYS = 30      # score videos published within this trailing window
+
+
+def _age_days(published_at: datetime, now: datetime) -> float:
+    return (now - published_at).total_seconds() / 86400.0
 
 
 async def _latest_view_per_video(db: AsyncSession) -> list:
@@ -74,47 +84,60 @@ async def compute_baselines_and_score(db: AsyncSession, now: datetime | None = N
     for row in await _latest_view_per_video(db):
         groups.setdefault((row.channel_id, row.is_short), []).append(row)
 
-    baselines_computed = videos_scored = outliers_flagged = 0
+    # Per-video metric value for each metric (raw views vs age-normalized velocity).
+    def metric_value(metric: str, r) -> float:
+        if metric == "velocity":
+            return views_per_day(r.view_count, _age_days(r.published_at, now))
+        return r.view_count
+
+    baselines_computed = videos_scored = 0
+    outliers_by_method = {m: 0 for m in METHODS.values()}
 
     for (channel_id, is_short), rows in groups.items():
-        pool = [r.view_count for r in rows if baseline_floor <= r.published_at <= maturity_cutoff]
-        baseline = compute_baseline(pool)
-        if baseline is None:
-            continue  # too few mature videos to trust a baseline for this group
+        mature = [r for r in rows if baseline_floor <= r.published_at <= maturity_cutoff]
+        recent = [r for r in rows if r.published_at >= score_floor]
+        if not recent:
+            continue
 
-        baseline_row = ChannelBaseline(
-            channel_id=channel_id,
-            is_short=is_short,
-            median_views=baseline.median,
-            mad_views=baseline.mad,
-            sample_size=baseline.sample_size,
-            window_params=window_params,
-        )
-        db.add(baseline_row)
-        await db.flush()  # populate baseline_row.id for the FK below
-        baselines_computed += 1
+        for metric, method in METHODS.items():
+            pool = [metric_value(metric, r) for r in mature]
+            baseline = compute_baseline(pool)
+            if baseline is None:
+                continue  # too few mature videos to trust this metric's baseline
 
-        for r in rows:
-            if r.published_at < score_floor:
-                continue  # only score recent videos
-            result = score_video(r.view_count, baseline)
-            db.add(
-                OutlierScore(
-                    video_id=r.id,
-                    baseline_id=baseline_row.id,
-                    score=result.score,
-                    is_outlier=result.is_outlier,
-                    method=METHOD,
-                )
+            baseline_row = ChannelBaseline(
+                channel_id=channel_id,
+                is_short=is_short,
+                metric=metric,
+                median_views=baseline.median,
+                mad_views=baseline.mad,
+                sample_size=baseline.sample_size,
+                window_params=window_params,
             )
-            videos_scored += 1
-            outliers_flagged += int(result.is_outlier)
+            db.add(baseline_row)
+            await db.flush()  # populate baseline_row.id for the FK below
+            baselines_computed += 1
+
+            for r in recent:
+                result = score_video(metric_value(metric, r), baseline)
+                db.add(
+                    OutlierScore(
+                        video_id=r.id,
+                        baseline_id=baseline_row.id,
+                        score=result.score,
+                        is_outlier=result.is_outlier,
+                        method=method,
+                    )
+                )
+                videos_scored += 1
+                outliers_by_method[method] += int(result.is_outlier)
 
     await db.commit()
     report = {
         "baselines_computed": baselines_computed,
         "videos_scored": videos_scored,
-        "outliers_flagged": outliers_flagged,
+        "outliers_flagged": sum(outliers_by_method.values()),
+        "outliers_by_method": outliers_by_method,
     }
     logger.info("Scoring complete: %s", report)
     return report

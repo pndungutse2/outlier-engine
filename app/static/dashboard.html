@@ -90,6 +90,16 @@
 
   #status { font-size: 13px; color: var(--muted); padding: 40px 0; text-align: center; }
   .err { color: var(--critical); }
+
+  .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 3px; box-shadow: var(--shadow); }
+  .seg button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    background: transparent; border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+  .seg button span { font-weight: 400; color: var(--muted); font-size: 11.5px; margin-left: 5px; }
+  .seg button.active { background: var(--series-1); color: #fff; }
+  .seg button.active span { color: rgba(255,255,255,0.8); }
+  .method-note { font-size: 12.5px; color: var(--text-secondary); }
 </style>
 </head>
 <body>
@@ -104,13 +114,21 @@
 
   <div id="status">Loading dashboard…</div>
   <div id="content" hidden>
+    <div class="controls">
+      <div class="seg" id="method-toggle" role="tablist" aria-label="Scoring method">
+        <button data-method="velocity_v1" class="active" role="tab">Velocity <span>views/day</span></button>
+        <button data-method="median_ratio_v1" role="tab">Views ratio <span>raw views</span></button>
+      </div>
+      <div class="method-note" id="method-note"></div>
+    </div>
+
     <div class="kpis" id="kpis"></div>
 
     <div class="grid2">
       <div class="card">
         <h2>Outlier score vs. video age</h2>
-        <p class="note">Each recent video's score (views ÷ channel baseline) against how long ago it was posted.
-          The red line is the 5× outlier threshold. Young videos sit low — they haven't accumulated views yet.</p>
+        <p class="note">Each recent video's score (its metric ÷ the channel baseline) against how long ago it was posted.
+          The red line is the 5× outlier threshold. Toggle the method above to compare raw views vs. age-normalized velocity.</p>
         <div id="scatter"></div>
         <div class="legend">
           <span class="k"><svg width="14" height="14"><circle cx="7" cy="7" r="4.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/></svg> Long-form</span>
@@ -272,30 +290,35 @@ function kpi(label, value, extra, opts = {}) {
   ]);
 }
 
-function renderInsights(d) {
-  const s = d.stats, sc = d.scores;
+function renderInsights(d, scores, derived) {
+  const s = d.stats, sc = scores, metric = derived.metric;
+  const outliers = derived.outliers;
   const top = sc[0];
   const near = sc.filter(x => x.score >= 3).length;
-  const noBaseline = d.channels.filter(c => !c.baseline_long && !c.baseline_short).length;
+  const noBaseline = d.channels.filter(c => {
+    const bm = c.baselines[metric];
+    return !bm || (!bm.long && !bm.short);
+  }).length;
   const ages = sc.map(x => x.age_days).sort((a,b)=>a-b);
   const medAge = ages.length ? ages[Math.floor(ages.length/2)] : 0;
+  const label = metric === "velocity" ? "velocity (views/day)" : "raw views";
   const box = document.getElementById("insights");
   box.innerHTML = "";
   box.appendChild(el("h2", { text: "What this tells us" }));
   const ul = el("ul");
   const push = (html) => { const li = el("li"); li.innerHTML = html; ul.appendChild(li); };
-  push(`<b>${s.outliers}</b> of <b>${s.scored}</b> scored videos clear the ${s.threshold}× threshold${s.outliers===0 ? " — nothing extraordinary in the current window." : "."}`);
+  push(`Scoring by <b>${label}</b>: <b>${outliers}</b> of <b>${sc.length}</b> scored videos clear the ${s.threshold}× threshold${outliers===0 ? " — nothing extraordinary in the current window." : "."}`);
   if (top) push(`Highest right now: <b>${top.score.toFixed(2)}×</b> — <a href="${top.url}" target="_blank" rel="noopener">${escapeHtml(top.title)}</a> (${top.channel}).`);
   push(`<b>${near}</b> video${near===1?"":"s"} sit at ≥3× (within striking distance). Median age of scored videos is <b>${medAge} days</b>.`);
-  push(`Baselines exist for <b>${s.baselines}</b> channel/format groups; <b>${noBaseline}</b> channel${noBaseline===1?"":"s"} lack enough mature videos yet.`);
+  push(`Baselines exist for <b>${s.baselines}</b> channel/metric/format groups; <b>${noBaseline}</b> channel${noBaseline===1?"":"s"} lack a ${metric} baseline yet.`);
   push(`Corpus so far: <b>${comma(s.videos)}</b> videos across <b>${s.channels}</b> channels, <b>${comma(s.snapshots)}</b> stat snapshots.`);
   box.appendChild(ul);
   const next = el("div", { class: "next" });
   next.appendChild(el("div", { class: "h", text: "What we can do next" }));
   const ul2 = el("ul");
   const push2 = (t) => ul2.appendChild(el("li", { text: t }));
-  push2("Turn on the scheduler so snapshots accumulate — that unlocks velocity (views/day) and age-matched baselines, which flag breakouts early instead of never (see the scatter: young videos can't reach 5× yet).");
-  push2("Add a second scoring method (modified z-score) and compare which flags better against your eyeball judgment of the niche.");
+  push2("Turn on the scheduler so snapshots accumulate — that unlocks interval velocity (views gained between snapshots) and age-matched baselines, sharper than the single-snapshot velocity shown here.");
+  push2("Compare the two methods above against your eyeball judgment of the niche: velocity flags young breakouts early, raw-views ratio favours videos that have already piled up views.");
   push2("Widen the corpus (more channels / niches in seeds.yaml) so baselines are denser and rare breakouts actually appear.");
   push2("Milestone 2: transcribe + embed the flagged outliers to explain *why* they broke out.");
   next.appendChild(ul2);
@@ -330,30 +353,79 @@ function renderLeaderboard(scores) {
   t.appendChild(body);
 }
 
-function renderChannels(channels) {
+function renderChannels(channels, metric, scoredCount, topScore) {
   const t = document.getElementById("channels");
   t.innerHTML = "";
+  const unit = metric === "velocity" ? " (views/day)" : " (views)";
+  // Round-trip a metric value for display: views/day can be fractional and small.
+  const bval = (v) => metric === "velocity"
+    ? (v >= 100 ? comma(Math.round(v)) : (Math.round(v * 10) / 10).toString())
+    : comma(Math.round(v));
   t.appendChild(el("thead", {}, el("tr", {}, [
     el("th", { text: "Channel" }), el("th", { class: "num", text: "Subs" }),
-    el("th", { class: "num", text: "Baseline (median)" }), el("th", { class: "num", text: "± MAD" }),
+    el("th", { class: "num", text: "Baseline (median)" + unit }), el("th", { class: "num", text: "± MAD" }),
     el("th", { class: "num", text: "Sample" }), el("th", { class: "num", text: "Scored" }),
     el("th", { class: "num", text: "Top score" }),
   ])));
   const body = el("tbody");
   channels.forEach(c => {
-    const b = c.baseline_long;
+    const b = (c.baselines[metric] || {}).long;
+    const top = topScore[c.id];
     const row = el("tr", {}, [
       el("td", { text: c.title }),
       el("td", { class: "num", text: fmt(c.subscriber_count) }),
-      el("td", { class: "num", text: b ? comma(Math.round(b.median)) : "—" }),
-      el("td", { class: "num", text: b ? comma(Math.round(b.mad)) : "—" }),
+      el("td", { class: "num", text: b ? bval(b.median) : "—" }),
+      el("td", { class: "num", text: b ? bval(b.mad) : "—" }),
       el("td", { class: "num", text: b ? b.sample_size : "—" }),
-      el("td", { class: "num", text: c.scored }),
-      el("td", { class: "num", text: c.top_score ? c.top_score.toFixed(2) + "×" : "—" }),
+      el("td", { class: "num", text: scoredCount[c.id] || 0 }),
+      el("td", { class: "num", text: top ? top.toFixed(2) + "×" : "—" }),
     ]);
     body.appendChild(row);
   });
   t.appendChild(body);
+}
+
+const STATE = { data: null, method: "velocity_v1" };
+
+const METHOD_NOTES = {
+  velocity_v1: "Scoring views/day ÷ the channel's typical views/day — age-normalized, so a young breakout can flag before it piles up absolute views.",
+  median_ratio_v1: "Scoring raw views ÷ the channel's typical views. Young uploads sit low until views accumulate.",
+};
+
+function render() {
+  const d = STATE.data, method = STATE.method, s = d.stats;
+  const metric = d.methods[method] || "views";
+  const scores = d.scores.filter(x => x.method === method);
+  scores.forEach(x => x.__threshold = s.threshold);
+
+  // Per-channel + total figures, derived from the selected method's scores only.
+  const scoredCount = {}, topScore = {};
+  for (const x of scores) {
+    scoredCount[x.channel_id] = (scoredCount[x.channel_id] || 0) + 1;
+    topScore[x.channel_id] = Math.max(topScore[x.channel_id] || 0, x.score);
+  }
+  const outliers = scores.filter(x => x.is_outlier).length;
+
+  document.getElementById("method-note").textContent = METHOD_NOTES[method] || "";
+  document.querySelectorAll("#method-toggle button").forEach(b =>
+    b.classList.toggle("active", b.dataset.method === method));
+
+  document.getElementById("subline").innerHTML =
+    `Niche <b>${s.niche ?? "—"}</b> · last refreshed ${s.last_refreshed_at ? new Date(s.last_refreshed_at).toLocaleString() : "never"}`;
+
+  const k = document.getElementById("kpis"); k.innerHTML = "";
+  k.appendChild(kpi("Channels", comma(s.channels)));
+  k.appendChild(kpi("Videos", comma(s.videos)));
+  k.appendChild(kpi("Snapshots", comma(s.snapshots)));
+  k.appendChild(kpi("Baselines", comma(s.baselines)));
+  k.appendChild(kpi("Scored", comma(scores.length)));
+  k.appendChild(kpi("Outliers", comma(outliers), null, { accent: true, zero: outliers === 0 }));
+
+  const sc = document.getElementById("scatter"); sc.innerHTML = ""; sc.appendChild(scatter(scores));
+  const di = document.getElementById("dist"); di.innerHTML = ""; di.appendChild(distribution(scores));
+  renderLeaderboard(scores);
+  renderChannels(d.channels, metric, scoredCount, topScore);
+  renderInsights(d, scores, { outliers, metric });
 }
 
 async function load() {
@@ -365,27 +437,8 @@ async function load() {
   try {
     const r = await fetch("/api/dashboard", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const d = await r.json();
-    const s = d.stats;
-    d.scores.forEach(x => x.__threshold = s.threshold);
-
-    document.getElementById("subline").innerHTML =
-      `Niche <b>${s.niche ?? "—"}</b> · last refreshed ${s.last_refreshed_at ? new Date(s.last_refreshed_at).toLocaleString() : "never"}`;
-
-    const k = document.getElementById("kpis"); k.innerHTML = "";
-    k.appendChild(kpi("Channels", comma(s.channels)));
-    k.appendChild(kpi("Videos", comma(s.videos)));
-    k.appendChild(kpi("Snapshots", comma(s.snapshots)));
-    k.appendChild(kpi("Baselines", comma(s.baselines)));
-    k.appendChild(kpi("Scored", comma(s.scored)));
-    k.appendChild(kpi("Outliers", comma(s.outliers), null, { accent: true, zero: s.outliers === 0 }));
-
-    const sc = document.getElementById("scatter"); sc.innerHTML = ""; sc.appendChild(scatter(d.scores));
-    const di = document.getElementById("dist"); di.innerHTML = ""; di.appendChild(distribution(d.scores));
-    renderLeaderboard(d.scores);
-    renderChannels(d.channels);
-    renderInsights(d);
-
+    STATE.data = await r.json();
+    render();
     status.hidden = true; content.hidden = false;
   } catch (e) {
     status.className = "err"; status.textContent = "Failed to load: " + e.message;
@@ -394,6 +447,12 @@ async function load() {
   }
 }
 document.getElementById("refresh").addEventListener("click", load);
+document.getElementById("method-toggle").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-method]");
+  if (!b || b.dataset.method === STATE.method) return;
+  STATE.method = b.dataset.method;
+  if (STATE.data) render();
+});
 load();
 </script>
 </body>

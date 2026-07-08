@@ -16,10 +16,12 @@ import pytest
 
 from app.scoring import (
     MIN_SAMPLE_SIZE,
+    MIN_VELOCITY_AGE_DAYS,
     OUTLIER_THRESHOLD,
     BaselineStats,
     compute_baseline,
     score_video,
+    views_per_day,
 )
 
 # xfail while the function is a stub; unexpected failures (AssertionError) still surface.
@@ -91,3 +93,21 @@ def test_zero_median_does_not_divide_by_zero():
     baseline = BaselineStats(median=0.0, mad=0.0, sample_size=10)
     result = score_video(3, baseline)  # scored against max(median, 1.0) == 1.0
     assert result.score == pytest.approx(3.0)
+
+
+# --- views_per_day (velocity_v1) --------------------------------------------
+
+
+@spec
+def test_views_per_day_is_views_over_age():
+    assert views_per_day(1000, 10.0) == pytest.approx(100.0)
+
+
+@spec
+def test_views_per_day_floors_young_age():
+    """A video only hours old must not report an explosive views/day: age is
+    floored at MIN_VELOCITY_AGE_DAYS so the denominator can't go tiny."""
+    fresh = views_per_day(1000, 0.1)
+    assert fresh == pytest.approx(1000 / MIN_VELOCITY_AGE_DAYS)
+    # never larger than dividing by the floor
+    assert fresh <= 1000 / MIN_VELOCITY_AGE_DAYS + 1e-9

@@ -72,7 +72,8 @@ class ChannelBaseline(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     is_short: Mapped[bool] = mapped_column(Boolean, default=False)  # separate baselines per format
-    median_views: Mapped[float] = mapped_column(Float)
+    metric: Mapped[str] = mapped_column(String(20), default="views")  # "views" | "velocity"
+    median_views: Mapped[float] = mapped_column(Float)  # holds the metric's median (views or views/day)
     mad_views: Mapped[float] = mapped_column(Float)
     sample_size: Mapped[int] = mapped_column(Integer)
     window_params: Mapped[dict] = mapped_column(JSONB, default=dict)

@@ -21,9 +21,12 @@ score_video(view_count, baseline)
       against max(median, 1.0) so brand-new channels don't divide by zero).
     - is_outlier = score >= OUTLIER_THRESHOLD.
 
-Suggested v1.1 extension (after tests pass): modified z-score
-    0.6745 * (x - median) / mad   — store under method="modified_z_v1"
-    and compare which flags better against your eyeball judgment of the niche.
+Velocity extension (v1.1, method="velocity_v1"): score views-per-day instead of
+raw views. Because it age-normalizes, a young breakout that hasn't accumulated
+absolute views yet can still flag — which the raw-views method (median_ratio_v1)
+structurally cannot do for recent uploads. Both methods reuse the same
+compute_baseline/score_video ratio math; only the metric fed in differs (raw
+views vs views_per_day).
 """
 
 import statistics
@@ -31,6 +34,10 @@ from dataclasses import dataclass
 
 MIN_SAMPLE_SIZE = 8
 OUTLIER_THRESHOLD = 5.0
+
+# Floor for velocity age: a video hours old shouldn't report an explosive
+# views/day. Treat anything younger than this as this many days old.
+MIN_VELOCITY_AGE_DAYS = 1.0
 
 
 @dataclass(frozen=True)
@@ -46,26 +53,34 @@ class ScoreResult:
     is_outlier: bool
 
 
-def compute_baseline(views: list[int]) -> BaselineStats | None:
+def compute_baseline(values: list[float]) -> BaselineStats | None:
     """Robust central tendency + spread for a channel's baseline pool.
 
-    Returns None when the pool is too small to trust — no baseline, no verdict.
-    Uses median + MAD (not mean/std) so a single prior mega-hit doesn't inflate
-    the baseline and mask the next breakout.
+    Metric-agnostic: pass raw views for median_ratio_v1, or views-per-day for
+    velocity_v1. Returns None when the pool is too small to trust — no baseline,
+    no verdict. Uses median + MAD (not mean/std) so a single prior mega-hit
+    doesn't inflate the baseline and mask the next breakout.
     """
-    if len(views) < MIN_SAMPLE_SIZE:
+    if len(values) < MIN_SAMPLE_SIZE:
         return None
-    median = statistics.median(views)
-    mad = statistics.median([abs(x - median) for x in views])
-    return BaselineStats(median=median, mad=mad, sample_size=len(views))
+    median = statistics.median(values)
+    mad = statistics.median([abs(x - median) for x in values])
+    return BaselineStats(median=median, mad=mad, sample_size=len(values))
 
 
-def score_video(view_count: int, baseline: BaselineStats) -> ScoreResult:
+def score_video(value: float, baseline: BaselineStats) -> ScoreResult:
     """How far above the channel's own baseline this video sits.
 
-    score = views / median, flooring the denominator at 1.0 so a zero-view
-    baseline (brand-new channel) can't divide by zero.
+    score = value / median, flooring the denominator at 1.0 so a zero baseline
+    (brand-new channel) can't divide by zero. `value` is raw views for
+    median_ratio_v1 or views-per-day for velocity_v1.
     """
     denominator = max(baseline.median, 1.0)
-    score = view_count / denominator
+    score = value / denominator
     return ScoreResult(score=score, is_outlier=score >= OUTLIER_THRESHOLD)
+
+
+def views_per_day(view_count: int, age_days: float) -> float:
+    """Average velocity since publish. Floors age at MIN_VELOCITY_AGE_DAYS so a
+    video only hours old doesn't report a wildly inflated rate."""
+    return view_count / max(age_days, MIN_VELOCITY_AGE_DAYS)

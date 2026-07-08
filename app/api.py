@@ -25,15 +25,18 @@ async def list_outliers(
     db: AsyncSession = Depends(get_db),
     limit: int = Query(50, ge=1, le=200),
     niche: str | None = None,
+    method: str = Query("velocity_v1"),
 ):
-    """Currently flagged outliers — the latest score per video, highest first.
+    """Currently flagged outliers for a scoring method, highest first.
 
-    Only each video's most recent score counts (scores are append-only), so a
-    video that has since regressed to baseline drops off the list.
+    Only each video's most recent score for that method counts (scores are
+    append-only), so a video that has since regressed to baseline drops off.
+    method: "velocity_v1" (default, age-normalized) or "median_ratio_v1".
     """
-    # Latest score row per video (Postgres DISTINCT ON).
+    # Latest score row per video for this method (Postgres DISTINCT ON).
     latest = (
         select(OutlierScore)
+        .where(OutlierScore.method == method)
         .distinct(OutlierScore.video_id)
         .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
         .subquery()
@@ -54,6 +57,7 @@ async def list_outliers(
     rows = (await db.execute(stmt)).all()
     return {
         "count": len(rows),
+        "method": method,
         "outliers": [
             {
                 "video_id": v.id,
@@ -93,11 +97,13 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
     snapshots_n = await _count(StatSnapshot)
     baselines_n = await _count(ChannelBaseline)
 
-    # Latest score per video, joined to video, channel, and latest view count.
+    # Latest score per (video, method), joined to video, channel, latest view count.
     latest_score = (
         select(OutlierScore)
-        .distinct(OutlierScore.video_id)
-        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+        .distinct(OutlierScore.video_id, OutlierScore.method)
+        .order_by(
+            OutlierScore.video_id, OutlierScore.method, OutlierScore.scored_at.desc()
+        )
         .subquery()
     )
     score = aliased(OutlierScore, latest_score)
@@ -125,6 +131,7 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
             "channel": c.title,
             "url": f"https://youtube.com/watch?v={v.id}",
             "is_short": v.is_short,
+            "method": s.method,
             "score": round(s.score, 3),
             "is_outlier": s.is_outlier,
             "view_count": vc,
@@ -133,33 +140,29 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
         }
         for s, v, c, vc in score_rows
     ]
-    outliers_n = sum(1 for x in scores if x["is_outlier"])
 
-    # Latest baseline per (channel, format).
+    # Latest baseline per (channel, metric, format), nested as baselines[metric][format].
     latest_base = (
         select(ChannelBaseline)
-        .distinct(ChannelBaseline.channel_id, ChannelBaseline.is_short)
+        .distinct(
+            ChannelBaseline.channel_id, ChannelBaseline.metric, ChannelBaseline.is_short
+        )
         .order_by(
             ChannelBaseline.channel_id,
+            ChannelBaseline.metric,
             ChannelBaseline.is_short,
             ChannelBaseline.computed_at.desc(),
         )
         .subquery()
     )
     baseline = aliased(ChannelBaseline, latest_base)
-    base_by_channel: dict[str, dict] = defaultdict(dict)
+    base_by_channel: dict[str, dict] = defaultdict(lambda: defaultdict(dict))
     for b in (await db.execute(select(baseline))).scalars().all():
-        base_by_channel[b.channel_id]["short" if b.is_short else "long"] = {
+        base_by_channel[b.channel_id][b.metric]["short" if b.is_short else "long"] = {
             "median": b.median_views,
             "mad": b.mad_views,
             "sample_size": b.sample_size,
         }
-
-    scored_count: dict[str, int] = defaultdict(int)
-    top_score: dict[str, float] = defaultdict(float)
-    for x in scores:
-        scored_count[x["channel_id"]] += 1
-        top_score[x["channel_id"]] = max(top_score[x["channel_id"]], x["score"])
 
     channel_rows = (await db.execute(select(Channel))).scalars().all()
     channels = [
@@ -170,10 +173,7 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
             "subscriber_count": c.subscriber_count,
             "video_count": c.video_count,
             "last_refreshed_at": c.last_refreshed_at.isoformat() if c.last_refreshed_at else None,
-            "baseline_long": base_by_channel[c.id].get("long"),
-            "baseline_short": base_by_channel[c.id].get("short"),
-            "scored": scored_count.get(c.id, 0),
-            "top_score": round(top_score.get(c.id, 0.0), 2),
+            "baselines": base_by_channel.get(c.id, {}),
         }
         for c in sorted(channel_rows, key=lambda c: (c.subscriber_count or 0), reverse=True)
     ]
@@ -183,14 +183,13 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
 
     return {
         "generated_at": now.isoformat(),
+        "methods": {"velocity_v1": "velocity", "median_ratio_v1": "views"},
         "stats": {
             "niche": channel_rows[0].niche if channel_rows else None,
             "channels": channels_n,
             "videos": videos_n,
             "snapshots": snapshots_n,
             "baselines": baselines_n,
-            "scored": len(scores),
-            "outliers": outliers_n,
             "threshold": OUTLIER_THRESHOLD,
             "last_refreshed_at": last_refreshed.isoformat() if last_refreshed else None,
         },
