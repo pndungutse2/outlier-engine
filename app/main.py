@@ -1,0 +1,52 @@
+"""Outlier Intelligence Engine — API entrypoint.
+
+Milestone 0: skeleton. One job: prove the stack is alive end-to-end
+(API up, DB reachable, deployed to a live URL).
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Response, status
+from sqlalchemy import text
+
+from app.config import settings
+from app.db import engine
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: nothing yet. Milestone 1 adds scheduled discovery jobs here.
+    yield
+    # Shutdown: dispose of DB connection pool cleanly.
+    await engine.dispose()
+
+
+app = FastAPI(
+    title="Outlier Intelligence Engine",
+    description="Baseline-relative anomaly detection on social engagement data.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/")
+async def root():
+    return {
+        "service": "outlier-engine",
+        "version": app.version,
+        "env": settings.app_env,
+        "docs": "/docs",
+    }
+
+
+@app.get("/health")
+async def health(response: Response):
+    """Liveness + DB connectivity check. Used by Docker healthcheck and the host."""
+    checks = {"api": "ok", "database": "ok"}
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception:
+        checks["database"] = "unreachable"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}

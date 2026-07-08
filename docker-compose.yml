@@ -1,0 +1,41 @@
+# Local development stack. `docker compose up --build` and you're running.
+# Production uses the Dockerfile alone + the host's managed Postgres.
+
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+asyncpg://outlier:outlier@db:5432/outlier
+    volumes:
+      # Hot reload: edit code on Windows, container picks it up.
+      - ./app:/app/app
+    command: uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: outlier
+      POSTGRES_PASSWORD: outlier
+      POSTGRES_DB: outlier
+    ports:
+      - "5432:5432"   # exposed so you can poke it with DBeaver/psql from Windows
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outlier -d outlier"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # Milestone 1 adds:
+  #   redis:  (Celery broker for scheduled discovery jobs)
+  #   worker: (Celery worker running ingestion + outlier scoring)
+
+volumes:
+  pgdata:
