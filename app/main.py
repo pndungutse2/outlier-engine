@@ -44,12 +44,17 @@ async def root():
 async def health(response: Response):
     """Liveness + DB connectivity check. Used by Docker healthcheck and the host."""
     checks = {"api": "ok", "database": "ok"}
+    error = None
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-    except Exception:
-            logger.exception("Health check: database unreachable")
-            checks["database"] = "unreachable"
-            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}
+    except Exception as exc:
+        logger.exception("Health check: database unreachable")
+        checks["database"] = "unreachable"
+        error = f"{type(exc).__name__}: {exc}"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    body = {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}
+    if error is not None:
+        body["error"] = error
+    return body
 ####test push
