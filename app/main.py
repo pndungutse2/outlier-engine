@@ -54,9 +54,8 @@ async def health(response: Response):
         error = f"{type(exc).__name__}: {exc}"
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     body = {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}
-    if error is not None:
+    if error is not None and settings.app_env != "production":
         body["error"] = error
         # Surface the target host (no credentials) to debug DNS/config issues.
         body["db_host"] = f"{engine.url.host}:{engine.url.port}"
     return body
-####test push
