@@ -13,7 +13,7 @@ from app.config import settings
 from app.db import engine
 import logging
 
-logger = logging.getLogger("uvcorn.error")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: nothing yet. Milestone 1 adds scheduled discovery jobs here.
