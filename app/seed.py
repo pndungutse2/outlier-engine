@@ -22,8 +22,10 @@ async def main() -> None:
     yt = YouTubeClient()
     try:
         async with SessionLocal() as db:
-            n = await seed_channels(db, yt, cfg["channels"], cfg["niche"])
-        print(f"Seeded {n} channels in niche '{cfg['niche']}' (quota used: {yt.quota_used})")
+            for entry in cfg["niches"]:
+                n = await seed_channels(db, yt, entry["channels"], entry["niche"])
+                print(f"Seeded {n} channels in niche '{entry['niche']}'")
+        print(f"Total quota used: {yt.quota_used}")
     finally:
         await yt.close()
 

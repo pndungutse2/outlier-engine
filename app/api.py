@@ -83,19 +83,37 @@ async def dashboard_page():
 
 
 @router.get("/api/dashboard")
-async def dashboard_data(db: AsyncSession = Depends(get_db)):
+async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
     """Everything the dashboard needs in one payload: headline counts, the latest
     score per video (with age + views for the scatter/leaderboard), and the latest
-    baseline per channel/format."""
+    baseline per channel/format. Pass ?niche= to scope everything to one tracked
+    niche; omit it to see all niches together."""
     now = datetime.now(UTC)
 
-    async def _count(model) -> int:
-        return (await db.execute(select(func.count()).select_from(model))).scalar_one()
+    niches_present = sorted(
+        n for n in (await db.execute(select(Channel.niche).distinct())).scalars().all()
+    )
 
-    channels_n = await _count(Channel)
-    videos_n = await _count(Video)
-    snapshots_n = await _count(StatSnapshot)
-    baselines_n = await _count(ChannelBaseline)
+    # Restrict every count/join below to this niche's channels when given.
+    channel_ids = select(Channel.id)
+    if niche is not None:
+        channel_ids = channel_ids.where(Channel.niche == niche)
+    channel_ids = channel_ids.scalar_subquery()
+
+    async def _count(model, channel_id_col) -> int:
+        stmt = select(func.count()).select_from(model)
+        if niche is not None:
+            stmt = stmt.where(channel_id_col.in_(channel_ids))
+        return (await db.execute(stmt)).scalar_one()
+
+    channels_n = await _count(Channel, Channel.id)
+    videos_n = await _count(Video, Video.channel_id)
+    baselines_n = await _count(ChannelBaseline, ChannelBaseline.channel_id)
+
+    snap_stmt = select(func.count()).select_from(StatSnapshot).join(Video, Video.id == StatSnapshot.video_id)
+    if niche is not None:
+        snap_stmt = snap_stmt.where(Video.channel_id.in_(channel_ids))
+    snapshots_n = (await db.execute(snap_stmt)).scalar_one()
 
     # Latest score per (video, method), joined to video, channel, latest view count.
     latest_score = (
@@ -113,15 +131,16 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
         .order_by(StatSnapshot.video_id, StatSnapshot.captured_at.desc())
         .subquery()
     )
-    score_rows = (
-        await db.execute(
-            select(score, Video, Channel, latest_snap.c.view_count)
-            .join(Video, Video.id == score.video_id)
-            .join(Channel, Channel.id == Video.channel_id)
-            .join(latest_snap, latest_snap.c.video_id == Video.id, isouter=True)
-            .order_by(score.score.desc())
-        )
-    ).all()
+    score_stmt = (
+        select(score, Video, Channel, latest_snap.c.view_count)
+        .join(Video, Video.id == score.video_id)
+        .join(Channel, Channel.id == Video.channel_id)
+        .join(latest_snap, latest_snap.c.video_id == Video.id, isouter=True)
+        .order_by(score.score.desc())
+    )
+    if niche is not None:
+        score_stmt = score_stmt.where(Channel.niche == niche)
+    score_rows = (await db.execute(score_stmt)).all()
 
     scores = [
         {
@@ -164,12 +183,16 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
             "sample_size": b.sample_size,
         }
 
-    channel_rows = (await db.execute(select(Channel))).scalars().all()
+    channel_stmt = select(Channel)
+    if niche is not None:
+        channel_stmt = channel_stmt.where(Channel.niche == niche)
+    channel_rows = (await db.execute(channel_stmt)).scalars().all()
     channels = [
         {
             "id": c.id,
             "title": c.title,
             "handle": c.handle,
+            "niche": c.niche,
             "subscriber_count": c.subscriber_count,
             "video_count": c.video_count,
             "last_refreshed_at": c.last_refreshed_at.isoformat() if c.last_refreshed_at else None,
@@ -184,8 +207,9 @@ async def dashboard_data(db: AsyncSession = Depends(get_db)):
     return {
         "generated_at": now.isoformat(),
         "methods": {"velocity_v1": "velocity", "median_ratio_v1": "views"},
+        "niches": niches_present,
+        "niche": niche,
         "stats": {
-            "niche": channel_rows[0].niche if channel_rows else None,
             "channels": channels_n,
             "videos": videos_n,
             "snapshots": snapshots_n,

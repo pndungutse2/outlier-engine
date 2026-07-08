@@ -1,19 +1,71 @@
-# Seed channels for the tracked niche. Swap handles freely — the seed job
-# is idempotent, re-run it any time. ~15-30 channels is a good starting corpus.
-niche: data-science-ml
-channels:
-  - "@3blue1brown"
-  - "@statquest"
-  - "@AndrejKarpathy"
-  - "@TwoMinutePapers"
-  - "@sentdex"
-  - "@DataSchool"
-  - "@KenJee_ds"
-  - "@TinaHuang1"
-  - "@lukebarousse"
-  - "@AlexTheAnalyst"
-  - "@NicholasRenotte"
-  - "@AssemblyAI"
-  - "@codebasics"
-  - "@Fireship"
-  - "@ArjanCodes"
+# Seed channels per tracked niche. Swap handles freely — the seed job is
+# idempotent, re-run it any time. A handle YouTube doesn't recognize is just
+# skipped (costs 1 quota unit, returns no items). ~15-30 channels per niche
+# is a good starting corpus.
+niches:
+  - niche: data-science-ml
+    channels:
+      - "@3blue1brown"
+      - "@statquest"
+      - "@AndrejKarpathy"
+      - "@TwoMinutePapers"
+      - "@sentdex"
+      - "@DataSchool"
+      - "@KenJee_ds"
+      - "@TinaHuang1"
+      - "@lukebarousse"
+      - "@AlexTheAnalyst"
+      - "@NicholasRenotte"
+      - "@AssemblyAI"
+      - "@codebasics"
+      - "@Fireship"
+      - "@ArjanCodes"
+
+  - niche: wealth-building
+    channels:
+      - "@GrahamStephan"
+      - "@AndreiJikh"
+      - "@MeetKevin"
+      - "@HumphreyYang"
+      - "@MarkTilbury"
+      - "@theMoneyGuyShow"
+      - "@RoseHan"
+      - "@NateOBrien"
+      - "@BenFelixCSI"
+      - "@RamitSethi"
+      - "@TheRamseyShow"
+      - "@RyanScribnerOfficial"
+      - "@MinorityMindset"
+      - "@PracticalWisdomFinance"
+
+  - niche: entrepreneurship
+    channels:
+      - "@GaryVee"
+      - "@ycombinator"
+      - "@AlexHormozi"
+      - "@PatrickBetDavid"
+      - "@TimFerriss"
+      - "@EvanCarmichael"
+      - "@noahkagan"
+      - "@ThisWeekinStartups"
+      - "@MyFirstMillionPod"
+      - "@neilpatel"
+      - "@HubSpot"
+      - "@harvardbusinessreview"
+      - "@StartupGrind"
+
+  - niche: comedy
+    channels:
+      - "@smosh"
+      - "@PewDiePie"
+      - "@GoodMythicalMorning"
+      - "@kurtisconner"
+      - "@dannygonzalez"
+      - "@drewgooden"
+      - "@jarvisjohnson"
+      - "@TheOdd1sOut"
+      - "@JaidenAnimations"
+      - "@h3h3Productions"
+      - "@funnyordie"
+      - "@penguinz0"
+      - "@CollegeHumor"
