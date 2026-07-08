@@ -10,13 +10,18 @@ from fastapi import FastAPI, Response, status
 from sqlalchemy import text
 
 from app.config import settings
-from app.db import engine
+from app.db import engine, wait_for_db
 import logging
 
 logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: nothing yet. Milestone 1 adds scheduled discovery jobs here.
+    # Startup: wait for the DB to accept connections (Railway's private network
+    # can lag a few seconds behind container boot). Milestone 1 adds scheduled
+    # discovery jobs here.
+    await wait_for_db()
     yield
     # Shutdown: dispose of DB connection pool cleanly.
     await engine.dispose()
