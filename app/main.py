@@ -11,8 +11,9 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.db import engine
+import logging
 
-
+logger = logging.getLogger("uvcorn.error")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: nothing yet. Milestone 1 adds scheduled discovery jobs here.
@@ -47,6 +48,7 @@ async def health(response: Response):
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
     except Exception:
-        checks["database"] = "unreachable"
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            logger.exception("Health check: database unreachable")
+            checks["database"] = "unreachable"
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}
