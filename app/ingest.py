@@ -82,13 +82,26 @@ async def refresh_channel(db: AsyncSession, yt: YouTubeClient, channel: Channel)
 
 
 async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
-    """Refresh every tracked channel. Returns a small report incl. quota spent."""
+    """Refresh every tracked channel. Returns a small report incl. quota spent.
+
+    One channel's failure (unexpected API response shape, transient error) rolls
+    back just that channel and continues — a single bad channel shouldn't sink
+    the whole batch when everything else here is designed to be safe to re-run.
+    """
     channels = (await db.execute(select(Channel))).scalars().all()
     total_videos = 0
+    failed = []
     for channel in channels:
-        total_videos += await refresh_channel(db, yt, channel)
+        try:
+            total_videos += await refresh_channel(db, yt, channel)
+        except Exception as e:
+            await db.rollback()
+            logger.exception("Refresh failed for channel %s (%s)", channel.id, channel.title)
+            failed.append({"channel_id": channel.id, "title": channel.title, "error": repr(e)})
     report = {
-        "channels_refreshed": len(channels),
+        "channels_refreshed": len(channels) - len(failed),
+        "channels_failed": len(failed),
+        "failed": failed,
         "videos_snapshotted": total_videos,
         "quota_used": yt.quota_used,
     }
