@@ -1,0 +1,96 @@
+"""Ingestion: seed channels from config, refresh videos + append stat snapshots.
+
+Everything here is idempotent — safe to re-run. Channels and videos upsert;
+snapshots always append (that's the point).
+"""
+
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Channel, StatSnapshot, Video
+from app.youtube import SHORT_MAX_SECONDS, YouTubeClient, parse_duration
+
+logger = logging.getLogger("uvicorn.error")
+
+
+def _channel_values(item: dict, niche: str) -> dict:
+    stats = item.get("statistics", {})
+    return {
+        "id": item["id"],
+        "title": item["snippet"]["title"],
+        "handle": item["snippet"].get("customUrl"),
+        "niche": niche,
+        "uploads_playlist_id": item["contentDetails"]["relatedPlaylists"]["uploads"],
+        "subscriber_count": int(stats.get("subscriberCount", 0)) or None,
+        "video_count": int(stats.get("videoCount", 0)) or None,
+    }
+
+
+async def seed_channels(db: AsyncSession, yt: YouTubeClient, handles: list[str], niche: str) -> int:
+    """Resolve @handles and upsert channel rows. Returns count seeded."""
+    items = await yt.channels_by_handles(handles)
+    for item in items:
+        values = _channel_values(item, niche)
+        stmt = pg_insert(Channel).values(**values)
+        stmt = stmt.on_conflict_do_update(index_elements=[Channel.id], set_=values)
+        await db.execute(stmt)
+    await db.commit()
+    logger.info("Seeded %d channels (quota used: %d)", len(items), yt.quota_used)
+    return len(items)
+
+
+async def refresh_channel(db: AsyncSession, yt: YouTubeClient, channel: Channel) -> int:
+    """Fetch recent uploads, upsert videos, append one snapshot per video."""
+    if not channel.uploads_playlist_id:
+        return 0
+    video_ids = await yt.recent_upload_ids(channel.uploads_playlist_id)
+    if not video_ids:
+        return 0
+    items = await yt.videos_by_ids(video_ids)
+
+    for item in items:
+        duration = parse_duration(item.get("contentDetails", {}).get("duration", ""))
+        video_values = {
+            "id": item["id"],
+            "channel_id": channel.id,
+            "title": item["snippet"]["title"][:300],
+            "published_at": datetime.fromisoformat(item["snippet"]["publishedAt"]),
+            "duration_seconds": duration,
+            "is_short": duration is not None and duration <= SHORT_MAX_SECONDS,
+        }
+        stmt = pg_insert(Video).values(**video_values)
+        stmt = stmt.on_conflict_do_update(index_elements=[Video.id], set_=video_values)
+        await db.execute(stmt)
+
+        stats = item.get("statistics", {})
+        db.add(
+            StatSnapshot(
+                video_id=item["id"],
+                view_count=int(stats.get("viewCount", 0)),
+                like_count=int(stats["likeCount"]) if "likeCount" in stats else None,
+                comment_count=int(stats["commentCount"]) if "commentCount" in stats else None,
+            )
+        )
+
+    channel.last_refreshed_at = datetime.now(UTC)
+    await db.commit()
+    return len(items)
+
+
+async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
+    """Refresh every tracked channel. Returns a small report incl. quota spent."""
+    channels = (await db.execute(select(Channel))).scalars().all()
+    total_videos = 0
+    for channel in channels:
+        total_videos += await refresh_channel(db, yt, channel)
+    report = {
+        "channels_refreshed": len(channels),
+        "videos_snapshotted": total_videos,
+        "quota_used": yt.quota_used,
+    }
+    logger.info("Refresh complete: %s", report)
+    return report

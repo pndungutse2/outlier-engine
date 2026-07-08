@@ -12,7 +12,7 @@ services:
     volumes:
       # Hot reload: edit code on Windows, container picks it up.
       - ./app:/app/app
-    command: uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "uv run --no-dev alembic upgrade head && uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     depends_on:
       db:
         condition: service_healthy

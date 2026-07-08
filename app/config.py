@@ -14,7 +14,13 @@ class Settings(BaseSettings):
     # Locally, docker-compose supplies it (see docker-compose.yml).
     database_url: str = "postgresql+asyncpg://outlier:outlier@localhost:5432/outlier"
 
-    # Milestone 1 will add: YOUTUBE_API_KEY, discovery niche config, Redis URL.
+    # Milestone 1: YouTube ingestion + protected job triggers.
+    youtube_api_key: str = ""  # YouTube Data API v3 key (Google Cloud Console)
+    job_token: str = ""  # shared secret guarding /jobs/* endpoints (X-Job-Token header)
+
+    # Scheduler: periodic refresh + rescore. Off by default (local/CI); enable in prod.
+    scheduler_enabled: bool = False
+    refresh_interval_hours: int = 6
 
 
 settings = Settings()

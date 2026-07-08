@@ -4,14 +4,17 @@ Milestone 0: skeleton. One job: prove the stack is alive end-to-end
 (API up, DB reachable, deployed to a live URL).
 """
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response, status
 from sqlalchemy import text
 
+from app.api import router as api_router
 from app.config import settings
 from app.db import engine, wait_for_db
-import logging
+from app.jobs import router as jobs_router
+from app.scheduler import create_scheduler
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -19,11 +22,19 @@ logger = logging.getLogger("uvicorn.error")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: wait for the DB to accept connections (Railway's private network
-    # can lag a few seconds behind container boot). Milestone 1 adds scheduled
-    # discovery jobs here.
+    # can lag a few seconds behind container boot).
     await wait_for_db()
+    # Then start the periodic refresh+rescore job (no-op unless enabled + keyed).
+    scheduler = create_scheduler()
+    if scheduler is not None:
+        scheduler.start()
+        logger.info(
+            "Scheduler started: refresh+score every %dh", settings.refresh_interval_hours
+        )
     yield
-    # Shutdown: dispose of DB connection pool cleanly.
+    # Shutdown: stop the scheduler, then dispose of the DB connection pool cleanly.
+    if scheduler is not None:
+        scheduler.shutdown(wait=False)
     await engine.dispose()
 
 
@@ -33,6 +44,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+app.include_router(jobs_router)
+app.include_router(api_router)
 
 
 @app.get("/")
