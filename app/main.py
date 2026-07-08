@@ -52,3 +52,4 @@ async def health(response: Response):
             checks["database"] = "unreachable"
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {"status": "ok" if checks["database"] == "ok" else "degraded", "checks": checks}
+####test push
