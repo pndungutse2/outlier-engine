@@ -82,6 +82,12 @@ async def dashboard_page():
     return FileResponse(STATIC_DIR / "dashboard.html")
 
 
+@router.get("/settings", include_in_schema=False)
+async def settings_page():
+    """Self-contained HTML admin UI (hits /admin/* client-side)."""
+    return FileResponse(STATIC_DIR / "settings.html")
+
+
 @router.get("/api/dashboard")
 async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
     """Everything the dashboard needs in one payload: headline counts, the latest

@@ -10,11 +10,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response, status
 from sqlalchemy import text
 
+from app.admin import router as admin_router
 from app.api import router as api_router
 from app.config import settings
 from app.db import engine, wait_for_db
 from app.jobs import router as jobs_router
-from app.scheduler import create_scheduler
+from app.scheduler import HEARTBEAT_MINUTES, create_scheduler
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -29,7 +30,7 @@ async def lifespan(app: FastAPI):
     if scheduler is not None:
         scheduler.start()
         logger.info(
-            "Scheduler started: refresh+score every %dh", settings.refresh_interval_hours
+            "Scheduler started: heartbeat every %dm (timing from app_settings)", HEARTBEAT_MINUTES
         )
     yield
     # Shutdown: stop the scheduler, then dispose of the DB connection pool cleanly.
@@ -46,6 +47,7 @@ app = FastAPI(
 )
 
 app.include_router(jobs_router)
+app.include_router(admin_router)
 app.include_router(api_router)
 
 

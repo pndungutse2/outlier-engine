@@ -1,37 +1,84 @@
-"""Periodic refresh + rescore, driven by APScheduler inside the app lifespan.
+"""Heartbeat-driven refresh/rescore/discovery.
 
-One cycle = pull fresh stats from YouTube for every tracked channel, then
-recompute baselines and outlier scores. Runs every REFRESH_INTERVAL_HOURS.
+APScheduler just ticks every HEARTBEAT_MINUTES; the heartbeat itself reads the
+app_settings DB row and decides what (if anything) is due. That's what lets
+/settings change the refresh interval, pause the scheduler, or turn on
+discovery without a redeploy — the process-level wiring here never changes,
+only what the DB says to do each tick.
 
-Disabled by default so local dev, tests, and CI don't hit the YouTube API or
-burn quota. Enable in production with SCHEDULER_ENABLED=true (and a real
-YOUTUBE_API_KEY set).
+SCHEDULER_ENABLED (env) + YOUTUBE_API_KEY (env) still gate whether the
+heartbeat is scheduled at all — that's the infra-level kill switch. The
+app_settings.scheduler_enabled DB flag is the day-to-day on/off switch.
 """
 
 import logging
+from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import select
 
 from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import SessionLocal
+from app.discovery import discover_channels
 from app.ingest import refresh_all
+from app.models import AppSettings, Niche
 from app.youtube import YouTubeClient
 
 logger = logging.getLogger("uvicorn.error")
 
-JOB_ID = "refresh_and_score"
+JOB_ID = "heartbeat"
+HEARTBEAT_MINUTES = 15
 
 
-async def refresh_and_score() -> None:
-    """One scheduled cycle. Own DB session + YouTube client, cleaned up after."""
+async def _get_settings(db) -> AppSettings:
+    row = (await db.execute(select(AppSettings).where(AppSettings.id == 1))).scalar_one_or_none()
+    if row is None:
+        row = AppSettings(id=1)
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+    return row
+
+
+async def heartbeat() -> None:
+    """One tick. Own DB session; runs refresh+score and/or discovery only if
+    the DB says they're due, then stamps the timestamp so the next tick knows."""
     async with SessionLocal() as db:
-        yt = YouTubeClient()
-        try:
-            await refresh_all(db, yt)
-        finally:
-            await yt.close()
-        await compute_baselines_and_score(db)
+        cfg = await _get_settings(db)
+        if not cfg.scheduler_enabled:
+            return
+        now = datetime.now(UTC)
+
+        due_refresh = cfg.last_refresh_at is None or (
+            now - cfg.last_refresh_at >= timedelta(hours=cfg.refresh_interval_hours)
+        )
+        if due_refresh:
+            logger.info("Heartbeat: refresh + score due")
+            yt = YouTubeClient()
+            try:
+                await refresh_all(db, yt)
+            finally:
+                await yt.close()
+            await compute_baselines_and_score(db)
+            cfg.last_refresh_at = now
+            await db.commit()
+
+        due_discovery = cfg.discovery_enabled and (
+            cfg.last_discovery_at is None
+            or (now - cfg.last_discovery_at >= timedelta(days=cfg.discovery_interval_days))
+        )
+        if due_discovery:
+            logger.info("Heartbeat: discovery due")
+            niches = (await db.execute(select(Niche).where(Niche.active.is_(True)))).scalars().all()
+            yt = YouTubeClient()
+            try:
+                for niche in niches:
+                    await discover_channels(db, yt, niche, cfg)
+            finally:
+                await yt.close()
+            cfg.last_discovery_at = now
+            await db.commit()
 
 
 def create_scheduler() -> AsyncIOScheduler | None:
@@ -49,11 +96,11 @@ def create_scheduler() -> AsyncIOScheduler | None:
 
     scheduler = AsyncIOScheduler(timezone="UTC")
     scheduler.add_job(
-        refresh_and_score,
+        heartbeat,
         trigger="interval",
-        hours=settings.refresh_interval_hours,
+        minutes=HEARTBEAT_MINUTES,
         id=JOB_ID,
-        max_instances=1,  # never overlap cycles
+        max_instances=1,  # never overlap ticks
         coalesce=True,     # if we fell behind, run once, not N times
     )
     return scheduler

@@ -68,6 +68,23 @@ class YouTubeClient:
             out.extend(data.get("items", []))
         return out
 
+    async def search_channels(self, query: str, max_results: int = 25) -> list[str]:
+        """Channel ids matching a keyword search — for discovery, not the daily
+        loop. 100 units per call regardless of maxResults, so callers should
+        budget query counts carefully."""
+        data = await self._get(
+            "search",
+            part="snippet",
+            q=query,
+            type="channel",
+            maxResults=min(max_results, 50),
+        )
+        return [
+            it["id"]["channelId"]
+            for it in data.get("items", [])
+            if it.get("id", {}).get("channelId")
+        ]
+
     async def channels_by_ids(self, ids: list[str]) -> list[dict]:
         out = []
         for batch in chunked(ids):

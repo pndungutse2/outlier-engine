@@ -91,3 +91,43 @@ class OutlierScore(Base):
     score: Mapped[float] = mapped_column(Float)  # views / baseline median
     is_outlier: Mapped[bool] = mapped_column(Boolean, index=True)
     method: Mapped[str] = mapped_column(String(30), default="median_ratio_v1")
+
+
+class Niche(Base):
+    """A tracked niche and the config that drives automated channel discovery
+    for it. Managed from /settings — adding a niche here (with keywords) is
+    what replaces hand-picking @handles in seeds.yaml."""
+
+    __tablename__ = "niches"
+
+    slug: Mapped[str] = mapped_column(String(50), primary_key=True)  # matches Channel.niche
+    discovery_keywords: Mapped[list] = mapped_column(JSONB, default=list)
+    min_subscribers: Mapped[int | None] = mapped_column(Integer)  # None -> use AppSettings default
+    min_videos: Mapped[int | None] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)  # inactive niches are skipped by discovery
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AppSettings(Base):
+    """Singleton row (id=1) holding the runtime knobs /settings can change
+    without a redeploy: scheduler timing and discovery defaults."""
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scheduler_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    refresh_interval_hours: Mapped[int] = mapped_column(Integer, default=6)
+    discovery_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    discovery_interval_days: Mapped[int] = mapped_column(Integer, default=7)
+    discovery_min_subscribers: Mapped[int] = mapped_column(Integer, default=10000)
+    discovery_min_videos: Mapped[int] = mapped_column(Integer, default=10)
+    discovery_max_new_per_niche: Mapped[int] = mapped_column(Integer, default=5)
+    discovery_queries_per_niche: Mapped[int] = mapped_column(Integer, default=2)
+    last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

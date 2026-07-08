@@ -9,12 +9,15 @@ from pathlib import Path
 
 import yaml
 from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import get_db
+from app.discovery import discover_channels
 from app.ingest import refresh_all, seed_channels
+from app.models import AppSettings, Niche
 from app.youtube import YouTubeClient
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -51,3 +54,23 @@ async def run_refresh(db: AsyncSession = Depends(get_db)):
 async def run_score(db: AsyncSession = Depends(get_db)):
     """Recompute baselines and rescore recent videos. No YouTube quota — DB only."""
     return await compute_baselines_and_score(db)
+
+
+@router.post("/discover", dependencies=[Depends(require_job_token)])
+async def run_discover(db: AsyncSession = Depends(get_db)):
+    """Run keyword-search channel discovery for every active niche. Manual
+    equivalent of what the scheduler does automatically when
+    app_settings.discovery_enabled is on — see /settings."""
+    cfg = (await db.execute(select(AppSettings).where(AppSettings.id == 1))).scalar_one_or_none()
+    if cfg is None:
+        cfg = AppSettings(id=1)
+        db.add(cfg)
+        await db.commit()
+        await db.refresh(cfg)
+    niches = (await db.execute(select(Niche).where(Niche.active.is_(True)))).scalars().all()
+    yt = YouTubeClient()
+    try:
+        reports = [await discover_channels(db, yt, n, cfg) for n in niches]
+        return {"niches": reports, "quota_used": yt.quota_used}
+    finally:
+        await yt.close()

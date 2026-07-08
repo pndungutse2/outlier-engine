@@ -17,7 +17,7 @@ from app.youtube import SHORT_MAX_SECONDS, YouTubeClient, parse_duration
 logger = logging.getLogger("uvicorn.error")
 
 
-def _channel_values(item: dict, niche: str) -> dict:
+def channel_values(item: dict, niche: str) -> dict:
     stats = item.get("statistics", {})
     return {
         "id": item["id"],
