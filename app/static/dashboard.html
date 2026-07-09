@@ -431,6 +431,7 @@
     <h2>Why is this breaking out?</h2>
     <p class="explain-video-title" id="explain-video-title"></p>
     <div class="explain-body" id="explain-body"></div>
+    <button type="button" class="hero-why-btn" id="explain-upgrade" hidden>Upgrade — $9/mo for unlimited</button>
     <button type="button" class="gate-dismiss" id="explain-close">Close</button>
   </div>
 </div>
@@ -639,9 +640,15 @@ function renderKpis(values, flash) {
 function showExplainModal(title, status, text) {
   document.getElementById("explain-video-title").textContent = title;
   const body = document.getElementById("explain-body");
+  const upgradeBtn = document.getElementById("explain-upgrade");
   body.classList.remove("pending");
+  upgradeBtn.hidden = true;
   if (status === "ok" && text) {
     body.textContent = text;
+  } else if (status === "paywalled") {
+    body.classList.add("pending");
+    body.textContent = "You've used your 3 free explanations. Upgrade for unlimited access.";
+    upgradeBtn.hidden = false;
   } else {
     body.classList.add("pending");
     body.textContent = status === "failed"
@@ -1136,11 +1143,44 @@ let nextGateAt = null; // timestamp (ms); null = nothing scheduled (logged in, o
 
 function scheduleGate(delayMs) { nextGateAt = Date.now() + delayMs; }
 
+async function startCheckout() {
+  try {
+    const r = await fetch("/billing/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ success_url: location.href, cancel_url: location.href }),
+    });
+    const data = await r.json();
+    if (data.checkout_url) window.location = data.checkout_url;
+  } catch {
+    // billing not configured yet, or a network hiccup — nothing to show here beyond the modal itself
+  }
+}
+
+async function startBillingPortal() {
+  try {
+    const r = await fetch("/billing/portal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ return_url: location.href }),
+    });
+    const data = await r.json();
+    if (data.portal_url) window.location = data.portal_url;
+  } catch {
+    // ignore — button just does nothing on failure
+  }
+}
+
 function renderAccountArea(data) {
   const box = document.getElementById("account-area");
   box.innerHTML = "";
   if (data.logged_in) {
     box.appendChild(el("span", { class: "who", text: data.name || data.email }));
+    if (data.plan === "paid") {
+      const manage = el("button", { type: "button", class: "ghost", text: "Manage billing" });
+      manage.addEventListener("click", startBillingPortal);
+      box.appendChild(manage);
+    }
     const out = el("button", { type: "button", class: "ghost", text: "Log out" });
     out.addEventListener("click", async () => {
       await fetch("/auth/logout", { method: "POST" });
@@ -1236,6 +1276,7 @@ document.getElementById("gate-dismiss").addEventListener("click", () => {
 });
 
 document.getElementById("explain-close").addEventListener("click", hideExplainModal);
+document.getElementById("explain-upgrade").addEventListener("click", startCheckout);
 
 document.getElementById("gate-form").addEventListener("submit", async (e) => {
   e.preventDefault();

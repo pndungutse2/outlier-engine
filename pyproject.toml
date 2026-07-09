@@ -17,6 +17,7 @@ dependencies = [
     "youtube-transcript-api>=0.6",  # transcript pipeline tier 1-2: YouTube's own captions (app/transcribe.py)
     "yt-dlp>=2024.10",     # transcript pipeline tier 3: audio extraction fallback (app/transcribe.py)
     "openai>=1.50",        # transcript pipeline tier 3: Whisper "translate" transcription (app/transcribe.py)
+    "stripe>=11.0",        # explainer paywall: Checkout, Customer Portal, webhooks (app/billing.py)
 ]
 
 [dependency-groups]

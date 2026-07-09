@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import grant_access, has_capacity
 from app.config import settings
 from app.models import Channel, ChannelBaseline, Explanation, OutlierScore, Transcript, Video
 from app.transcribe import ERROR_MAX_LEN, ensure_transcript
@@ -158,18 +159,36 @@ async def _get_cached_explanation(db: AsyncSession, video_id: str) -> Explanatio
     ).scalar_one_or_none()
 
 
-async def explain_video(db: AsyncSession, video_id: str) -> dict:
+async def explain_video(db: AsyncSession, video_id: str, subscriber_id: int) -> dict:
     """The orchestrator behind POST /explain-interest for signed-in users.
-    Returns {"status": "ok"|"pending"|"failed", "text": str | None}."""
+    Returns {"status": "ok"|"pending"|"failed"|"paywalled", "text": str | None}.
+
+    Capacity is checked (read-only) before handing back or generating real
+    content, so an over-limit free user is turned away before anything gets
+    spent. The slot itself is only spent (grant_access) once a real answer
+    is actually in hand — a pending/failed generation attempt never costs a
+    free user their slot; they can just try again later for free."""
     existing = await _get_cached_explanation(db, video_id)
     if existing is not None and existing.status == "ok":
+        if not await has_capacity(db, subscriber_id, video_id):
+            return {"status": "paywalled", "text": None}
+        await grant_access(db, subscriber_id, video_id)
         return {"status": "ok", "text": existing.text}
 
     async with _explain_locks[video_id]:
         # Another request may have finished generating while we waited.
         existing = await _get_cached_explanation(db, video_id)
         if existing is not None and existing.status == "ok":
+            if not await has_capacity(db, subscriber_id, video_id):
+                return {"status": "paywalled", "text": None}
+            await grant_access(db, subscriber_id, video_id)
             return {"status": "ok", "text": existing.text}
+
+        # About to do real transcript/LLM work for a video with no answer
+        # yet — gate it before spending anything. Slot is granted only if
+        # generation actually succeeds, below.
+        if not await has_capacity(db, subscriber_id, video_id):
+            return {"status": "paywalled", "text": None}
 
         if not settings.openai_api_key:
             return {"status": "pending", "text": None}
@@ -222,4 +241,6 @@ async def explain_video(db: AsyncSession, video_id: str) -> dict:
             }
 
         await _upsert_explanation(db, values)
+        if values["status"] == "ok":
+            await grant_access(db, subscriber_id, video_id)
         return {"status": values["status"], "text": values["text"]}

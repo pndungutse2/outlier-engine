@@ -25,6 +25,7 @@ from app.models import (
     ExplainerInterest,
     Explanation,
     Niche,
+    Subscriber,
     Transcript,
     Video,
 )
@@ -343,3 +344,13 @@ async def explanation_detail(video_id: str, db: AsyncSession = Depends(get_db)):
         "error": row.error,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+
+
+@router.get("/billing")
+async def billing_stats(db: AsyncSession = Depends(get_db)):
+    """Paid-subscriber count for /settings — read-only visibility, same
+    principle as the Transcripts/Explanations cards. Plan changes only ever
+    come from Stripe's webhook (app/billing.py), never edited here."""
+    plan_stmt = select(Subscriber.plan, func.count()).group_by(Subscriber.plan)
+    by_plan = dict((await db.execute(plan_stmt)).all())
+    return {"paid": by_plan.get("paid", 0), "free": by_plan.get("free", 0)}

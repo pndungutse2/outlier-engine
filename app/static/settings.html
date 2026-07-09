@@ -278,6 +278,13 @@
     </div>
 
     <div class="card">
+      <h2>Billing</h2>
+      <p class="note">3 free explanations per subscriber, then $9/month for unlimited via Stripe Checkout.
+        Plan changes only ever come from Stripe's webhook — nothing to manage here.</p>
+      <div id="billing-stats" class="sub"></div>
+    </div>
+
+    <div class="card">
       <h2>Explainer interest</h2>
       <p class="note">The outlier explainer ("why is this breaking out") isn't built yet — this is demand
         signal from the "Why?" buttons on the dashboard, most-clicked video first.</p>
@@ -532,6 +539,13 @@ async function loadExplanationStats() {
   }));
 }
 
+async function loadBillingStats() {
+  const data = await api("/admin/billing");
+  const box = document.getElementById("billing-stats");
+  box.innerHTML = "";
+  box.appendChild(el("div", { text: `${data.paid} paid · ${data.free} free` }));
+}
+
 async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
@@ -545,6 +559,7 @@ async function loadAll() {
     await loadExplainerInterest();
     await loadTranscriptStats();
     await loadExplanationStats();
+    await loadBillingStats();
     status.hidden = true; content.hidden = false;
   } catch (e) {
     status.className = "err";

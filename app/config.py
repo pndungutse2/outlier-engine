@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     # disabled; the captions-only tiers (1-2) still work without this.
     openai_api_key: str = ""
 
+    # Explainer paywall (app/billing.py). Empty secret key = billing
+    # endpoints disabled, same graceful-degradation pattern as OpenAI/SMTP.
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_price_id: str = ""  # the $9/month recurring Price, created in the Stripe dashboard
+
     # Operator access: HTTP Basic Auth guarding /jobs/*, /admin/*, and the
     # /settings page itself. Empty password = admin access always refused.
     admin_username: str = "admin"

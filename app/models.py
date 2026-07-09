@@ -147,10 +147,11 @@ class AppSettings(Base):
 
 
 class Subscriber(Base):
-    """Newsletter lead capture — also the user record for magic-link login.
-    No password: LoginToken issues a one-time sign-in link, UserSession is
-    what a successful click turns into. Free for everyone now; a `plan`-style
-    field is the natural place to gate the future paywalled feature."""
+    """Newsletter lead capture — also the user record for magic-link login,
+    and now the paid-plan record too. No password: LoginToken issues a
+    one-time sign-in link, UserSession is what a successful click turns
+    into; that same identity is enough to gate the paywalled explainer —
+    Stripe just keeps `plan` in sync via webhook (see app/billing.py)."""
 
     __tablename__ = "subscribers"
 
@@ -165,6 +166,10 @@ class Subscriber(Base):
     )
     unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan: Mapped[str] = mapped_column(String(20), default="free")  # "free" | "paid"
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
+    plan_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LoginToken(Base):
@@ -255,4 +260,26 @@ class Explanation(Base):
     error: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class SubscriberUnlock(Base):
+    """One row the first time a subscriber is granted a real explanation for
+    a video — the actual free-tier entitlement ledger (app/billing.py).
+    Deliberately separate from ExplainerInterest: that's a pure demand-signal
+    click log, inserted before we know whether an answer exists yet, so it
+    can't tell "first time seeing an already-cached video" apart from a
+    genuine repeat view. This table can."""
+
+    __tablename__ = "subscriber_unlocks"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), index=True)
+    unlocked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_subscriber_unlocks_sub_video", "subscriber_id", "video_id", unique=True),
     )

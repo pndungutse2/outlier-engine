@@ -24,6 +24,12 @@ from app.auth import (
     get_current_subscriber,
     verify_login_token,
 )
+from app.billing import (
+    construct_webhook_event,
+    create_checkout_session,
+    create_portal_session,
+    handle_webhook_event,
+)
 from app.config import settings
 from app.db import get_db
 from app.explain import explain_video
@@ -147,7 +153,7 @@ async def auth_me(
     sub = await get_current_subscriber(db, session)
     if not sub:
         return {"logged_in": False}
-    return {"logged_in": True, "email": sub.email, "name": sub.name}
+    return {"logged_in": True, "email": sub.email, "name": sub.name, "plan": sub.plan}
 
 
 @router.post("/auth/logout")
@@ -188,8 +194,70 @@ async def explain_interest(
     if sub is None:
         return {"logged_in": False}
 
-    result = await explain_video(db, body.video_id)
+    result = await explain_video(db, body.video_id, sub.id)
     return {"logged_in": True, "status": result["status"], "explanation": result["text"]}
+
+
+class CheckoutIn(BaseModel):
+    success_url: str
+    cancel_url: str
+
+
+@router.post("/billing/checkout")
+async def billing_checkout(
+    body: CheckoutIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Starts a Stripe Checkout session for the signed-in subscriber to
+    upgrade to the paid plan. Requires STRIPE_SECRET_KEY/STRIPE_PRICE_ID —
+    see app/billing.py for the graceful-degradation story if unset."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        raise HTTPException(401, "sign in first")
+    if not settings.stripe_secret_key or not settings.stripe_price_id:
+        raise HTTPException(503, "billing is not configured yet")
+    url = await create_checkout_session(sub, body.success_url, body.cancel_url)
+    return {"checkout_url": url}
+
+
+class PortalIn(BaseModel):
+    return_url: str
+
+
+@router.post("/billing/portal")
+async def billing_portal(
+    body: PortalIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Starts a Stripe Customer Portal session so a paid subscriber can
+    manage/cancel their own subscription without us building billing UI."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        raise HTTPException(401, "sign in first")
+    if not sub.stripe_customer_id:
+        raise HTTPException(400, "no billing account yet — subscribe first")
+    url = await create_portal_session(sub, body.return_url)
+    return {"portal_url": url}
+
+
+@router.post("/stripe/webhook", include_in_schema=False)
+async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
+    """Stripe calls this directly — no session cookie, no admin auth.
+    construct_webhook_event verifies the signature against
+    STRIPE_WEBHOOK_SECRET, so an unsigned/forged request is rejected before
+    we trust anything in the payload."""
+    if not settings.stripe_webhook_secret:
+        raise HTTPException(503, "billing is not configured yet")
+    payload = await request.body()
+    sig_header = request.headers.get("stripe-signature", "")
+    try:
+        event = construct_webhook_event(payload, sig_header)
+    except Exception as e:
+        raise HTTPException(400, f"invalid webhook signature: {e}") from None
+    await handle_webhook_event(db, event)
+    return {"ok": True}
 
 
 @router.get("/outliers")
