@@ -13,6 +13,7 @@ dependencies = [
     "httpx>=0.27",         # M1: YouTube Data API client (app/youtube.py) — runtime, not just tests
     "pyyaml>=6.0",         # M1: seeds.yaml parsing (app/seed.py, app/jobs.py)
     "apscheduler>=3.10",   # M1: periodic refresh + rescore in the app lifespan
+    "aiosmtplib>=3.0",     # signup notification emails (app/notify.py)
 ]
 
 [dependency-groups]

@@ -10,7 +10,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -71,6 +71,11 @@ async def list_subscribers(db: AsyncSession, active_only: bool = True) -> list[S
     if active_only:
         stmt = stmt.where(Subscriber.unsubscribed_at.is_(None))
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def count_active(db: AsyncSession) -> int:
+    stmt = select(func.count()).select_from(Subscriber).where(Subscriber.unsubscribed_at.is_(None))
+    return (await db.execute(stmt)).scalar_one()
 
 
 async def digest(

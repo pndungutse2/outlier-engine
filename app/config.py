@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     refresh_interval_hours: int = 6
 
+    # Signup notifications: SMTP creds for a mailbox (e.g. Hostinger) that sends
+    # a "someone subscribed" email. Empty host = notifications silently skipped.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # defaults to smtp_user if unset
+    notify_email: str = ""  # where signup notifications are sent
+
 
 settings = Settings()
 
