@@ -9,63 +9,122 @@
     --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #ffffff;
     --text-primary: #0b0b0b; --text-secondary: #52514e; --muted: #898781;
     --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
-    --series-1: #2a78d6;  /* blue  — long-form */
-    --series-2: #1baf7a;  /* aqua  — shorts */
-    --critical: #d03b3b;  /* threshold marker */
-    --good: #0ca30c;
+    --series-1: #2a78d6; /* blue */    --series-2: #1baf7a; /* aqua */
+    --series-3: #eda100; /* yellow */  --series-4: #008300; /* green */
+    --series-5: #4a3aa7; /* violet */  --series-6: #e34948; /* red */
+    --series-7: #e87ba4; /* magenta */ --series-8: #eb6834; /* orange */
+    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
     --shadow: 0 1px 2px rgba(11,11,11,0.04), 0 1px 8px rgba(11,11,11,0.03);
+    --shadow-lift: 0 4px 14px rgba(11,11,11,0.08), 0 1px 3px rgba(11,11,11,0.06);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --page: #0d0d0d; --surface: #1a1a19; --surface-2: #201f1e;
       --text-primary: #ffffff; --text-secondary: #c3c2b7; --muted: #898781;
       --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
-      --series-1: #3987e5; --series-2: #199e70; --critical: #d03b3b; --good: #0ca30c;
-      --shadow: none;
+      --series-1: #3987e5; --series-2: #199e70; --series-3: #c98500; --series-4: #008300;
+      --series-5: #9085e9; --series-6: #e66767; --series-7: #d55181; --series-8: #d95926;
+      --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+      --shadow: none; --shadow-lift: 0 4px 18px rgba(0,0,0,0.4);
     }
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--page); color: var(--text-primary);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 72px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 72px; }
   a { color: var(--series-1); text-decoration: none; }
   a:hover { text-decoration: underline; }
 
-  header.top { display: flex; align-items: flex-end; justify-content: space-between;
-    gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
-  h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.01em; }
-  .sub { color: var(--text-secondary); font-size: 13.5px; }
+  /* ---------- top bar ---------- */
+  header.topbar { position: sticky; top: 0; z-index: 30; background: var(--page);
+    border-bottom: 1px solid var(--border); margin: 0 -20px 22px; padding: 16px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 650; margin: 0 0 2px; letter-spacing: -0.01em; }
+  .sub { color: var(--text-secondary); font-size: 13px; }
   .sub b { color: var(--text-primary); font-weight: 600; }
-  button#refresh { font: inherit; font-size: 13px; color: var(--text-primary);
-    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-    padding: 8px 14px; cursor: pointer; box-shadow: var(--shadow); }
-  button#refresh:hover { border-color: var(--axis); }
-  button#refresh:disabled { opacity: .5; cursor: default; }
+  .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
+  .live { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-secondary); }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: none; }
+  .live-dot.live { animation: pulse 2s ease-in-out infinite; }
+  .live-dot.paused { background: var(--muted); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+  button { font: inherit; }
+  .ghost, #refresh { font-size: 13px; color: var(--text-primary); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 13px; cursor: pointer; box-shadow: var(--shadow); }
+  .ghost:hover, #refresh:hover { border-color: var(--axis); }
+  .ghost:disabled, #refresh:disabled { opacity: .5; cursor: default; }
+
+  /* ---------- cards ---------- */
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: var(--shadow); padding: 18px; }
   .card h2 { font-size: 13px; font-weight: 600; text-transform: uppercase;
     letter-spacing: 0.05em; color: var(--muted); margin: 0 0 4px; }
-  .card .note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 14px; }
+  .card .note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 14px; line-height: 1.5; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 2px; }
+  .card-head h2 { margin: 0; }
 
-  /* KPI row */
+  #content.dim { opacity: .55; pointer-events: none; transition: opacity .15s ease; }
+  #content { transition: opacity .2s ease; }
+
+  /* ---------- filter row ---------- */
+  .filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 3px; box-shadow: var(--shadow); }
+  .seg button { font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    background: transparent; border: 0; border-radius: 7px; padding: 7px 13px; cursor: pointer; transition: background .12s; }
+  .seg button span { font-weight: 400; color: var(--muted); font-size: 11.5px; margin-left: 5px; }
+  .seg button.active { background: var(--series-1); color: #fff; }
+  .seg button.active span { color: rgba(255,255,255,0.8); }
+  .method-note { font-size: 12.5px; color: var(--text-secondary); }
+  #niche-select { font-size: 13px; font-weight: 600; color: var(--text-primary);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 12px; box-shadow: var(--shadow); cursor: pointer; }
+
+  /* ---------- niche strip ---------- */
+  .niche-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .niche-card { --accent: var(--series-1); display: flex; flex-direction: column; gap: 4px;
+    text-align: left; min-width: 160px; flex: 1 1 160px; background: var(--surface);
+    border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 10px;
+    padding: 11px 13px; cursor: pointer; box-shadow: var(--shadow); transition: box-shadow .15s, transform .15s; }
+  .niche-card:hover { box-shadow: var(--shadow-lift); transform: translateY(-1px); }
+  .niche-name { font-size: 13.5px; font-weight: 650; }
+  .niche-stats { font-size: 12px; color: var(--text-secondary); }
+  .niche-top { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* ---------- KPI row ---------- */
   .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 18px; }
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     padding: 14px 16px; box-shadow: var(--shadow); }
   .kpi .label { font-size: 11.5px; color: var(--muted); text-transform: uppercase;
     letter-spacing: 0.04em; margin-bottom: 6px; }
-  .kpi .value { font-size: 30px; font-weight: 650; line-height: 1; letter-spacing: -0.02em; }
+  .kpi .value { font-size: 28px; font-weight: 650; line-height: 1; letter-spacing: -0.02em; }
   .kpi .value small { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
   .kpi.accent .value { color: var(--good); }
   .kpi.accent.zero .value { color: var(--text-primary); }
+  @keyframes kpiFlash { 0% { box-shadow: 0 0 0 2px var(--series-1) inset, var(--shadow); } 100% { box-shadow: var(--shadow); } }
+  .kpi.flash { animation: kpiFlash 1.3s ease-out; }
   @media (max-width: 900px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
   @media (max-width: 520px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+
+  /* ---------- hero ---------- */
+  .hero-card { display: flex; align-items: center; gap: 22px; margin-bottom: 18px; flex-wrap: wrap; }
+  .hero-left { flex: none; }
+  .hero-eyebrow { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+  .hero-value { font-size: 48px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--text-primary); }
+  .hero-card.is-outlier .hero-value { color: var(--good); }
+  .hero-right { min-width: 0; flex: 1 1 260px; }
+  .hero-title { display: block; font-size: 16px; font-weight: 650; color: var(--text-primary); margin-bottom: 3px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hero-title:hover { text-decoration: underline; }
+  .hero-meta { font-size: 12.5px; color: var(--text-secondary); }
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
   @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
   .stack { display: grid; gap: 18px; }
 
-  /* insights */
+  /* ---------- insights ---------- */
   .insights ul { margin: 0; padding-left: 18px; }
   .insights li { font-size: 13.5px; line-height: 1.55; margin-bottom: 7px; color: var(--text-secondary); }
   .insights li b { color: var(--text-primary); font-weight: 600; }
@@ -76,66 +135,100 @@
   svg { width: 100%; height: auto; display: block; }
   .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
   .legend .k { display: inline-flex; align-items: center; gap: 6px; }
+  .mark-hit { cursor: pointer; }
+  .mark-hit:focus { outline: none; }
+  .mark-hover { filter: brightness(1.18); }
 
+  /* ---------- tooltip ---------- */
+  .tooltip { position: fixed; z-index: 100; background: var(--text-primary); color: var(--page);
+    border-radius: 8px; padding: 9px 12px; font-size: 12.5px; max-width: 260px; box-shadow: var(--shadow-lift);
+    pointer-events: none; }
+  .tooltip .tt-title { font-weight: 650; margin-bottom: 1px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; max-width: 240px; }
+  .tooltip .tt-sub { opacity: .7; font-size: 11.5px; margin-bottom: 6px; }
+  .tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+  .tooltip .tt-row + .tt-row { margin-top: 1px; }
+  .tooltip .tt-label { opacity: .7; }
+  .tooltip .tt-value { font-weight: 600; }
+
+  /* ---------- tables ---------- */
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
   th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sortable:hover { color: var(--text-secondary); }
+  th.sorted { color: var(--text-primary); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   tr:last-child td { border-bottom: none; }
-  .pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  tbody tr:hover { background: var(--surface-2); }
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
     border: 1px solid var(--border); color: var(--text-secondary); }
-  .title-cell { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill.good { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
+  .pill.warning { color: #8a5a00; border-color: var(--warning); background: color-mix(in srgb, var(--warning) 20%, transparent); }
+  @media (prefers-color-scheme: dark) { .pill.warning { color: var(--warning); } }
+  .title-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--muted); }
-  .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 5px; }
+  .table-foot { font-size: 12px; color: var(--muted); margin-top: 8px; }
 
-  #status { font-size: 13px; color: var(--muted); padding: 40px 0; text-align: center; }
+  input[type="text"].tsearch { font-size: 13px; color: var(--text-primary); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; width: 200px; }
+
+  /* ---------- empty state ---------- */
+  .empty { text-align: center; padding: 34px 16px; color: var(--text-secondary); }
+  .empty-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+  .empty-hint { font-size: 12.5px; color: var(--muted); }
+
+  #status { font-size: 13px; color: var(--muted); padding: 60px 0; text-align: center; }
   .err { color: var(--critical); }
-
-  .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 10px; padding: 3px; box-shadow: var(--shadow); }
-  .seg button { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-secondary);
-    background: transparent; border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
-  .seg button span { font-weight: 400; color: var(--muted); font-size: 11.5px; margin-left: 5px; }
-  .seg button.active { background: var(--series-1); color: #fff; }
-  .seg button.active span { color: rgba(255,255,255,0.8); }
-  .method-note { font-size: 12.5px; color: var(--text-secondary); }
-  #niche-select { font: inherit; font-size: 13px; font-weight: 600; color: var(--text-primary);
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-    padding: 8px 12px; box-shadow: var(--shadow); cursor: pointer; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header class="top">
+  <header class="topbar">
     <div>
       <h1>Outlier Intelligence Engine</h1>
       <div class="sub" id="subline">Loading…</div>
     </div>
-    <div style="display:flex; gap:8px;">
-      <a href="/settings"><button type="button">⚙ Settings</button></a>
-      <button id="refresh">↻ Refresh</button>
+    <div class="topbar-right">
+      <div class="live" id="live">
+        <span class="live-dot live" id="live-dot"></span>
+        <span id="live-text">—</span>
+      </div>
+      <button type="button" id="pause-toggle" class="ghost">Pause</button>
+      <a href="/settings"><button type="button" class="ghost">⚙ Settings</button></a>
+      <button type="button" id="refresh">↻ Refresh</button>
     </div>
   </header>
 
   <div id="status">Loading dashboard…</div>
   <div id="content" hidden>
-    <div class="controls">
+    <div class="filters">
       <select id="niche-select" aria-label="Niche"></select>
       <div class="seg" id="method-toggle" role="tablist" aria-label="Scoring method">
         <button data-method="velocity_v1" class="active" role="tab">Velocity <span>views/day</span></button>
         <button data-method="median_ratio_v1" role="tab">Views ratio <span>raw views</span></button>
       </div>
+      <div class="seg" id="format-toggle" role="tablist" aria-label="Video format">
+        <button data-format="all" class="active" role="tab">All formats</button>
+        <button data-format="long" role="tab">Long-form</button>
+        <button data-format="short" role="tab">Shorts</button>
+      </div>
       <div class="method-note" id="method-note"></div>
     </div>
 
+    <div class="niche-strip" id="niche-strip"></div>
+
     <div class="kpis" id="kpis"></div>
+
+    <div class="card hero-card" id="hero"></div>
 
     <div class="grid2">
       <div class="card">
         <h2>Outlier score vs. video age</h2>
         <p class="note">Each recent video's score (its metric ÷ the channel baseline) against how long ago it was posted.
-          The red line is the 5× outlier threshold. Toggle the method above to compare raw views vs. age-normalized velocity.</p>
+          The red line is the 5× outlier threshold. Hover or tab through a point for detail; the full data is in the
+          table below.</p>
         <div id="scatter"></div>
         <div class="legend">
           <span class="k"><svg width="14" height="14"><circle cx="7" cy="7" r="4.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/></svg> Long-form</span>
@@ -153,24 +246,37 @@
 
     <div class="stack">
       <div class="card">
-        <h2>Top videos by score</h2>
-        <p class="note">The closest-to-breakout videos right now, flagged or not. Click a title to open on YouTube.</p>
-        <div style="overflow-x:auto"><table id="leaderboard"></table></div>
+        <div class="card-head">
+          <h2>Top videos by score</h2>
+          <input type="text" class="tsearch" id="leaderboard-search" placeholder="Search title or channel…" />
+        </div>
+        <p class="note">The closest-to-breakout videos right now, flagged or not. Click a column to sort; click a title to open on YouTube.</p>
+        <div id="leaderboard-wrap" style="overflow-x:auto"><table id="leaderboard"></table></div>
+        <div class="empty" id="leaderboard-empty" hidden></div>
+        <div class="table-foot" id="leaderboard-count"></div>
       </div>
       <div class="card">
-        <h2>Per-channel baselines</h2>
-        <p class="note">The stored long-form baseline each channel is scored against (median views ± MAD, over N mature videos).
-          Channels without a baseline don't yet have enough mature videos to trust one.</p>
-        <div style="overflow-x:auto"><table id="channels"></table></div>
+        <div class="card-head">
+          <h2>Per-channel baselines</h2>
+          <input type="text" class="tsearch" id="channels-search" placeholder="Search channel…" />
+        </div>
+        <p class="note">The stored long-form baseline each channel is scored against (median ± MAD, over N mature videos).
+          Channels without a baseline don't yet have enough mature videos to trust one. Click a column to sort.</p>
+        <div id="channels-wrap" style="overflow-x:auto"><table id="channels"></table></div>
+        <div class="empty" id="channels-empty" hidden></div>
       </div>
 
       <div class="card insights" id="insights"></div>
     </div>
   </div>
 </div>
+<div class="tooltip" id="tooltip" hidden></div>
 
 <script>
 const SVGNS = "http://www.w3.org/2000/svg";
+const POLL_MS = 30000;
+const NICHE_HUES = ["--series-1","--series-2","--series-3","--series-4","--series-5","--series-6","--series-7","--series-8"];
+
 const fmt = (n) => {
   if (n == null) return "—";
   const a = Math.abs(n);
@@ -189,44 +295,84 @@ const el = (tag, attrs = {}, kids = []) => {
   for (const c of [].concat(kids)) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
   return e;
 };
-const cssvar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+// ---------- tooltip ----------
+function showTooltip(x, y, title, subtitle, rows) {
+  const tip = document.getElementById("tooltip");
+  tip.innerHTML = "";
+  tip.appendChild(el("div", { class: "tt-title", text: title }));
+  if (subtitle) tip.appendChild(el("div", { class: "tt-sub", text: subtitle }));
+  rows.forEach(r => {
+    tip.appendChild(el("div", { class: "tt-row" }, [
+      el("span", { class: "tt-label", text: r.label }),
+      el("span", { class: "tt-value", text: r.value }),
+    ]));
+  });
+  tip.hidden = false;
+  const pad = 14, vw = window.innerWidth, vh = window.innerHeight;
+  const rect = tip.getBoundingClientRect();
+  let left = x + pad, top = y + pad;
+  if (left + rect.width > vw - 8) left = x - rect.width - pad;
+  if (top + rect.height > vh - 8) top = y - rect.height - pad;
+  tip.style.left = Math.max(8, left) + "px";
+  tip.style.top = Math.max(8, top) + "px";
+}
+function hideTooltip() { document.getElementById("tooltip").hidden = true; }
+
+function wireHover(hitEl, markEl, onShow) {
+  const enter = (ev) => { markEl.classList.add("mark-hover"); onShow(ev.clientX, ev.clientY); };
+  const move = (ev) => onShow(ev.clientX, ev.clientY);
+  const leave = () => { markEl.classList.remove("mark-hover"); hideTooltip(); };
+  const focus = () => {
+    const r = hitEl.getBoundingClientRect();
+    markEl.classList.add("mark-hover");
+    onShow(r.left + r.width / 2, r.top);
+  };
+  hitEl.addEventListener("pointerenter", enter);
+  hitEl.addEventListener("pointermove", move);
+  hitEl.addEventListener("pointerleave", leave);
+  hitEl.addEventListener("focus", focus);
+  hitEl.addEventListener("blur", leave);
+}
+
+function niceStep(max, target) {
+  const raw = max / target;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / pow;
+  const step = norm >= 5 ? 5 : norm >= 2 ? 2 : 1;
+  return step * pow;
+}
+
+// ---------- charts ----------
 function scatter(scores) {
   const W = 620, H = 360, m = { l: 46, r: 14, t: 12, b: 42 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Outlier score versus video age scatter plot" });
   const thr = scores.length ? scores[0].__threshold : 5;
   const xMax = Math.max(30, ...scores.map(s => s.age_days), 1);
-  const yMax = Math.max(thr * 1.15, ...scores.map(s => s.score), 1) ;
+  const yMax = Math.max(thr * 1.15, ...scores.map(s => s.score), 1);
   const X = (v) => m.l + (v / xMax) * iw;
   const Y = (v) => m.t + ih - (v / yMax) * ih;
 
-  // y gridlines + ticks (nice steps)
   const yStep = niceStep(yMax, 5);
   for (let v = 0; v <= yMax + 1e-9; v += yStep) {
     svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
     svg.appendChild(el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)", text: (v % 1 ? v.toFixed(1) : v) + "×" }));
   }
-  // x ticks
   const xStep = niceStep(xMax, 6);
   for (let v = 0; v <= xMax + 1e-9; v += xStep) {
     svg.appendChild(el("text", { x: X(v), y: m.t + ih + 18, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)", text: Math.round(v) }));
   }
-  // axis titles
   svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": 11.5, fill: "var(--text-secondary)", text: "days since published" }));
-  // baseline axis
   svg.appendChild(el("line", { x1: m.l, y1: m.t + ih, x2: m.l + iw, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
 
-  // threshold line
   if (thr <= yMax) {
     svg.appendChild(el("line", { x1: m.l, y1: Y(thr), x2: m.l + iw, y2: Y(thr), stroke: "var(--critical)", "stroke-width": 2 }));
     svg.appendChild(el("text", { x: m.l + iw, y: Y(thr) - 6, "text-anchor": "end", "font-size": 11, fill: "var(--critical)", "font-weight": 600, text: `${thr}× outlier threshold` }));
   }
 
-  // points: circle (long) / diamond (short), surface ring
   for (const s of scores) {
     const cx = X(s.age_days), cy = Y(s.score), color = s.is_short ? "var(--series-2)" : "var(--series-1)";
-    const tip = `${s.title}\n${s.channel}\nscore ${s.score.toFixed(2)}× · ${comma(s.view_count)} views · ${s.age_days}d old`;
     let mark;
     if (s.is_short) {
       const r = 4.6;
@@ -234,8 +380,17 @@ function scatter(scores) {
     } else {
       mark = el("circle", { cx, cy, r: 4.6, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
     }
-    mark.appendChild(el("title", { text: tip }));
-    svg.appendChild(mark);
+    const hit = el("circle", {
+      cx, cy, r: 13, fill: "transparent", class: "mark-hit", tabindex: "0",
+      role: "img", "aria-label": `${s.title}, ${s.channel}, score ${s.score.toFixed(2)}×, ${comma(s.view_count)} views, ${s.age_days} days old`,
+    });
+    wireHover(hit, mark, (x, y) => showTooltip(x, y, s.title, s.channel, [
+      { label: "Score", value: s.score.toFixed(2) + "×" },
+      { label: "Views", value: comma(s.view_count) },
+      { label: "Age", value: s.age_days + "d" },
+      { label: "Format", value: s.is_short ? "Short" : "Long-form" },
+    ]));
+    svg.append(mark, hit);
   }
   return svg;
 }
@@ -253,10 +408,15 @@ function distribution(scores) {
   const W = 620, H = 360, m = { l: 40, r: 14, t: 16, b: 46 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   const cMax = Math.max(1, ...counts);
-  const yStep = niceStep(cMax, 4);
+  // counts are always whole numbers — floor the step at 1 (niceStep can go
+  // sub-1 for a small cMax) and step by integer multiples, never by repeated
+  // float addition, so ticks can't drift into garbage like "0.6000000000001".
+  const yStep = Math.max(1, Math.round(niceStep(cMax, 4)));
+  const yTickMax = Math.ceil(cMax / yStep) * yStep;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Score distribution bar chart" });
-  const Y = (v) => m.t + ih - (v / (Math.ceil(cMax / yStep) * yStep)) * ih;
-  for (let v = 0; v <= cMax + 1e-9; v += yStep) {
+  const Y = (v) => m.t + ih - (v / yTickMax) * ih;
+  for (let i = 0; i * yStep <= yTickMax + 1e-9; i++) {
+    const v = i * yStep;
     svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
     svg.appendChild(el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)", text: v }));
   }
@@ -264,14 +424,15 @@ function distribution(scores) {
   counts.forEach((c, i) => {
     const x = m.l + i * band + (band - bw) / 2, y = Y(c), h = m.t + ih - y;
     const r = Math.min(4, bw / 2);
-    // top-rounded, square at baseline
     const path = h > 0
       ? `M${x},${y+h} L${x},${y+r} Q${x},${y} ${x+r},${y} L${x+bw-r},${y} Q${x+bw},${y} ${x+bw},${y+r} L${x+bw},${y+h} Z`
       : "";
     if (h > 0) {
       const p = el("path", { d: path, fill: "var(--series-1)" });
-      p.appendChild(el("title", { text: `${bands[i].label}: ${c} video${c===1?"":"s"}` }));
-      svg.appendChild(p);
+      const hit = el("rect", { x, y, width: bw, height: h, fill: "transparent", class: "mark-hit", tabindex: "0", role: "img",
+        "aria-label": `${bands[i].label}: ${c} video${c===1?"":"s"}` });
+      wireHover(hit, p, (px, py) => showTooltip(px, py, bands[i].label, null, [{ label: "Videos", value: String(c) }]));
+      svg.append(p, hit);
       svg.appendChild(el("text", { x: x + bw / 2, y: y - 6, "text-anchor": "middle", "font-size": 11.5, "font-weight": 600, fill: "var(--text-primary)", text: c }));
     }
     svg.appendChild(el("text", { x: m.l + i * band + band / 2, y: m.t + ih + 18, "text-anchor": "middle", "font-size": 10.5, fill: "var(--muted)", text: bands[i].label }));
@@ -281,32 +442,100 @@ function distribution(scores) {
   return svg;
 }
 
-function niceStep(max, target) {
-  const raw = max / target;
-  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  const norm = raw / pow;
-  const step = norm >= 5 ? 5 : norm >= 2 ? 2 : 1;
-  return step * pow;
-}
-
-function kpi(label, value, extra, opts = {}) {
+// ---------- KPIs ----------
+const KPI_DEFS = [["channels","Channels"],["videos","Videos"],["snapshots","Snapshots"],["baselines","Baselines"],["scored","Scored"],["outliers","Outliers"]];
+function kpiNode(label, value, opts = {}) {
   const cls = "kpi" + (opts.accent ? " accent" : "") + (opts.zero ? " zero" : "");
   return el("div", { class: cls }, [
     el("div", { class: "label", text: label }),
-    el("div", { class: "value" }, extra ? [String(value), el("small", { text: " " + extra })] : [String(value)]),
+    el("div", { class: "value", text: String(value) }),
   ]);
 }
+function renderKpis(values, flash) {
+  const k = document.getElementById("kpis");
+  k.innerHTML = "";
+  KPI_DEFS.forEach(([key, label]) => {
+    const v = values[key];
+    const opts = key === "outliers" ? { accent: true, zero: v === 0 } : {};
+    const node = kpiNode(label, comma(v), opts);
+    if (flash && STATE.prevKpiValues && STATE.prevKpiValues[key] !== v) node.classList.add("flash");
+    k.appendChild(node);
+  });
+  STATE.prevKpiValues = values;
+}
 
+// ---------- hero ----------
+function emptyState(box, title, hint) {
+  box.hidden = false;
+  box.innerHTML = "";
+  box.appendChild(el("div", { class: "empty-title", text: title }));
+  box.appendChild(el("div", { class: "empty-hint", text: hint }));
+}
+function renderHero(scores) {
+  const box = document.getElementById("hero");
+  box.innerHTML = "";
+  box.classList.remove("is-outlier");
+  if (!scores.length) {
+    emptyState(box, "No scored videos match the current filters.", "Try widening the niche, method, or format filter above.");
+    return;
+  }
+  const top = scores[0];
+  box.classList.toggle("is-outlier", top.is_outlier);
+  const left = el("div", { class: "hero-left" }, [
+    el("div", { class: "hero-eyebrow", text: top.is_outlier ? "Breaking out right now" : "Trending toward a breakout" }),
+    el("div", { class: "hero-value", text: top.score.toFixed(2) + "×" }),
+  ]);
+  const right = el("div", { class: "hero-right" }, [
+    el("a", { class: "hero-title", href: top.url, target: "_blank", rel: "noopener", text: top.title }),
+    el("div", { class: "hero-meta", text: `${top.channel} · ${comma(top.view_count)} views · ${top.age_days}d old · ${top.is_short ? "Short" : "Long-form"}` }),
+  ]);
+  box.append(left, right);
+}
+
+// ---------- niche strip ----------
+function nicheColor(slug, allNiches) {
+  const idx = allNiches.indexOf(slug);
+  return `var(${NICHE_HUES[idx >= 0 ? idx % NICHE_HUES.length : 0]})`;
+}
+function renderNicheStrip(d, scoresAllNiches) {
+  const box = document.getElementById("niche-strip");
+  box.innerHTML = "";
+  if (STATE.niche) { box.hidden = true; return; }
+  box.hidden = false;
+  const roll = {};
+  d.niches.forEach(n => roll[n] = { channels: 0, outliers: 0, top: 0 });
+  d.channels.forEach(c => { if (roll[c.niche]) roll[c.niche].channels++; });
+  scoresAllNiches.forEach(s => {
+    const ch = STATE.channelById[s.channel_id];
+    if (!ch || !roll[ch.niche]) return;
+    const b = roll[ch.niche];
+    if (s.is_outlier) b.outliers++;
+    b.top = Math.max(b.top, s.score);
+  });
+  d.niches.forEach(n => {
+    const b = roll[n];
+    const card = el("button", { type: "button", class: "niche-card", style: `--accent:${nicheColor(n, d.niches)}` }, [
+      el("div", { class: "niche-name", text: n.replace(/-/g, " ") }),
+      el("div", { class: "niche-stats", text: `${b.channels} channel${b.channels===1?"":"s"} · ${b.outliers} outlier${b.outliers===1?"":"s"}` }),
+      el("div", { class: "niche-top", text: b.top ? `top ${b.top.toFixed(2)}×` : "no scores yet" }),
+    ]);
+    card.addEventListener("click", () => {
+      document.getElementById("niche-select").value = n;
+      STATE.niche = n;
+      load();
+    });
+    box.appendChild(card);
+  });
+}
+
+// ---------- insights ----------
+function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
 function renderInsights(d, scores, derived) {
-  const s = d.stats, sc = scores, metric = derived.metric;
-  const outliers = derived.outliers;
-  const top = sc[0];
-  const near = sc.filter(x => x.score >= 3).length;
-  const noBaseline = d.channels.filter(c => {
-    const bm = c.baselines[metric];
-    return !bm || (!bm.long && !bm.short);
-  }).length;
-  const ages = sc.map(x => x.age_days).sort((a,b)=>a-b);
+  const s = d.stats, metric = derived.metric, outliers = derived.outliers;
+  const top = scores[0];
+  const near = scores.filter(x => x.score >= 3 && !x.is_outlier).length;
+  const noBaseline = d.channels.filter(c => { const bm = c.baselines[metric]; return !bm || (!bm.long && !bm.short); }).length;
+  const ages = scores.map(x => x.age_days).sort((a,b)=>a-b);
   const medAge = ages.length ? ages[Math.floor(ages.length/2)] : 0;
   const label = metric === "velocity" ? "velocity (views/day)" : "raw views";
   const box = document.getElementById("insights");
@@ -314,9 +543,9 @@ function renderInsights(d, scores, derived) {
   box.appendChild(el("h2", { text: "What this tells us" }));
   const ul = el("ul");
   const push = (html) => { const li = el("li"); li.innerHTML = html; ul.appendChild(li); };
-  push(`Scoring by <b>${label}</b>: <b>${outliers}</b> of <b>${sc.length}</b> scored videos clear the ${s.threshold}× threshold${outliers===0 ? " — nothing extraordinary in the current window." : "."}`);
-  if (top) push(`Highest right now: <b>${top.score.toFixed(2)}×</b> — <a href="${top.url}" target="_blank" rel="noopener">${escapeHtml(top.title)}</a> (${top.channel}).`);
-  push(`<b>${near}</b> video${near===1?"":"s"} sit at ≥3× (within striking distance). Median age of scored videos is <b>${medAge} days</b>.`);
+  push(`Scoring by <b>${label}</b>: <b>${outliers}</b> of <b>${scores.length}</b> scored videos clear the ${s.threshold}× threshold${outliers===0 ? " — nothing extraordinary in the current window." : "."}`);
+  if (top) push(`Highest right now: <b>${top.score.toFixed(2)}×</b> — <a href="${top.url}" target="_blank" rel="noopener">${escapeHtml(top.title)}</a> (${escapeHtml(top.channel)}).`);
+  push(`<b>${near}</b> more video${near===1?"":"s"} sit at ≥3× without clearing the threshold yet. Median age of scored videos is <b>${medAge} days</b>.`);
   push(`Baselines exist for <b>${s.baselines}</b> channel/metric/format groups; <b>${noBaseline}</b> channel${noBaseline===1?"":"s"} lack a ${metric} baseline yet.`);
   push(`Corpus so far: <b>${comma(s.videos)}</b> videos across <b>${s.channels}</b> channels, <b>${comma(s.snapshots)}</b> stat snapshots.`);
   box.appendChild(ul);
@@ -324,98 +553,188 @@ function renderInsights(d, scores, derived) {
   next.appendChild(el("div", { class: "h", text: "What we can do next" }));
   const ul2 = el("ul");
   const push2 = (t) => ul2.appendChild(el("li", { text: t }));
-  push2("Turn on the scheduler so snapshots accumulate — that unlocks interval velocity (views gained between snapshots) and age-matched baselines, sharper than the single-snapshot velocity shown here.");
-  push2("Compare the two methods above against your eyeball judgment of the niche: velocity flags young breakouts early, raw-views ratio favours videos that have already piled up views.");
-  push2("Widen the corpus (more channels / niches in seeds.yaml) so baselines are denser and rare breakouts actually appear.");
-  push2("Milestone 2: transcribe + embed the flagged outliers to explain *why* they broke out.");
+  push2("Turn on automated channel discovery from /settings and give each niche a few search keywords, so its channel list grows without hand-picking @handles.");
+  push2("Compare the two scoring methods above against your eyeball judgment of the niche — velocity flags young breakouts early, raw views favor videos that already piled up views.");
+  push2("Widen a thin niche's corpus (more channels) so its baselines are denser and rare breakouts actually stand out.");
+  push2("Milestone 2: transcribe + embed the flagged outliers to explain why they broke out.");
   next.appendChild(ul2);
   box.appendChild(next);
 }
 
-function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+// ---------- sortable tables ----------
+const SORT = { leaderboard: { key: "score", dir: "desc" }, channels: { key: "subscriber_count", dir: "desc" } };
+const SEARCH = { leaderboard: "", channels: "" };
+function sortRows(rows, key, dir, getter) {
+  const sorted = [...rows].sort((a, b) => {
+    const av = getter(a, key), bv = getter(b, key);
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return av < bv ? -1 : av > bv ? 1 : 0;
+  });
+  return dir === "desc" ? sorted.reverse() : sorted;
+}
+function sortableTh(label, sortKey, cls, sortState, onSort) {
+  const active = sortState.key === sortKey;
+  const arrow = active ? (sortState.dir === "desc" ? " ▼" : " ▲") : "";
+  const th = el("th", { class: [cls, "sortable", active ? "sorted" : ""].filter(Boolean).join(" "), text: label + arrow });
+  th.addEventListener("click", () => {
+    if (sortState.key === sortKey) sortState.dir = sortState.dir === "desc" ? "asc" : "desc";
+    else { sortState.key = sortKey; sortState.dir = "desc"; }
+    onSort();
+  });
+  return th;
+}
 
 function renderLeaderboard(scores) {
+  const q = SEARCH.leaderboard.trim().toLowerCase();
+  let rows = scores.filter(s => !q || s.title.toLowerCase().includes(q) || s.channel.toLowerCase().includes(q));
+  const { key, dir } = SORT.leaderboard;
+  const getter = (s, k) => k === "score" ? s.score : k === "view_count" ? s.view_count : k === "age_days" ? s.age_days : s[k];
+  rows = sortRows(rows, key, dir, getter);
+
   const t = document.getElementById("leaderboard");
+  const wrap = document.getElementById("leaderboard-wrap");
+  const empty = document.getElementById("leaderboard-empty");
   t.innerHTML = "";
-  const head = el("tr", {}, [
-    el("th", { text: "#" }), el("th", { text: "Video" }), el("th", { text: "Channel" }),
-    el("th", { class: "num", text: "Score" }), el("th", { class: "num", text: "Views" }),
-    el("th", { class: "num", text: "Age" }), el("th", { text: "" }),
-  ]);
-  t.appendChild(el("thead", {}, head));
+  if (!rows.length) {
+    wrap.hidden = true;
+    emptyState(empty, "No videos match your filters.",
+      q ? `Nothing matches "${q}" in the current selection.` : "Try widening the niche, method, or format filter above.");
+    document.getElementById("leaderboard-count").textContent = "";
+    return;
+  }
+  wrap.hidden = false; empty.hidden = true;
+
+  const resort = () => renderLeaderboard(STATE.currentScores);
+  t.appendChild(el("thead", {}, el("tr", {}, [
+    el("th", { text: "#" }),
+    el("th", { text: "Video" }),
+    el("th", { text: "Channel" }),
+    sortableTh("Score", "score", "num", SORT.leaderboard, resort),
+    sortableTh("Views", "view_count", "num", SORT.leaderboard, resort),
+    sortableTh("Age", "age_days", "num", SORT.leaderboard, resort),
+    el("th", { text: "" }),
+  ])));
   const body = el("tbody");
-  scores.slice(0, 12).forEach((s, i) => {
-    const scoreColor = s.is_outlier ? "var(--good)" : "var(--text-primary)";
-    const row = el("tr", {}, [
+  const shown = rows.slice(0, 20);
+  shown.forEach((s, i) => {
+    const badges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
+    if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
+    else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
+    body.appendChild(el("tr", {}, [
       el("td", { class: "num muted", text: String(i + 1) }),
       el("td", { class: "title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
       el("td", { text: s.channel }),
-      el("td", { class: "num" }, [el("span", { class: "scorebadge", style: `color:${scoreColor}`, text: s.score.toFixed(2) + "×" })]),
+      el("td", { class: "num" }, badges),
       el("td", { class: "num", text: comma(s.view_count) }),
       el("td", { class: "num", text: s.age_days + "d" }),
       el("td", {}, [el("span", { class: "pill", text: s.is_short ? "Short" : "Long" })]),
-    ]);
-    body.appendChild(row);
+    ]));
   });
   t.appendChild(body);
+  document.getElementById("leaderboard-count").textContent =
+    rows.length > shown.length ? `Showing ${shown.length} of ${comma(rows.length)}` : `${comma(rows.length)} video${rows.length===1?"":"s"}`;
 }
 
 function renderChannels(channels, metric, scoredCount, topScore) {
+  const q = SEARCH.channels.trim().toLowerCase();
+  const bval = (v) => metric === "velocity" ? (v >= 100 ? comma(Math.round(v)) : (Math.round(v * 10) / 10).toString()) : comma(Math.round(v));
+  let rows = channels.filter(c => !q || c.title.toLowerCase().includes(q)).map(c => {
+    const b = (c.baselines[metric] || {}).long;
+    return { c, b, scored: scoredCount[c.id] || 0, top: topScore[c.id] || 0 };
+  });
+  const { key, dir } = SORT.channels;
+  const getter = (r, k) => {
+    if (k === "subscriber_count") return r.c.subscriber_count;
+    if (k === "median") return r.b ? r.b.median : null;
+    if (k === "sample_size") return r.b ? r.b.sample_size : null;
+    if (k === "scored") return r.scored;
+    if (k === "top_score") return r.top;
+    return null;
+  };
+  rows = sortRows(rows, key, dir, getter);
+
   const t = document.getElementById("channels");
+  const wrap = document.getElementById("channels-wrap");
+  const empty = document.getElementById("channels-empty");
   t.innerHTML = "";
+  if (!rows.length) {
+    wrap.hidden = true;
+    emptyState(empty, "No channels match your search.", `Nothing matches "${q}".`);
+    return;
+  }
+  wrap.hidden = false; empty.hidden = true;
+
   const unit = metric === "velocity" ? " (views/day)" : " (views)";
-  // Round-trip a metric value for display: views/day can be fractional and small.
-  const bval = (v) => metric === "velocity"
-    ? (v >= 100 ? comma(Math.round(v)) : (Math.round(v * 10) / 10).toString())
-    : comma(Math.round(v));
+  const resort = () => renderChannels(STATE.currentChannels, STATE.currentMetric, STATE.currentScoredCount, STATE.currentTopScore);
   t.appendChild(el("thead", {}, el("tr", {}, [
-    el("th", { text: "Channel" }), el("th", { class: "num", text: "Subs" }),
-    el("th", { class: "num", text: "Baseline (median)" + unit }), el("th", { class: "num", text: "± MAD" }),
-    el("th", { class: "num", text: "Sample" }), el("th", { class: "num", text: "Scored" }),
-    el("th", { class: "num", text: "Top score" }),
+    el("th", { text: "Channel" }),
+    sortableTh("Subs", "subscriber_count", "num", SORT.channels, resort),
+    sortableTh("Baseline" + unit, "median", "num", SORT.channels, resort),
+    el("th", { class: "num", text: "± MAD" }),
+    sortableTh("Sample", "sample_size", "num", SORT.channels, resort),
+    sortableTh("Scored", "scored", "num", SORT.channels, resort),
+    sortableTh("Top score", "top_score", "num", SORT.channels, resort),
   ])));
   const body = el("tbody");
-  channels.forEach(c => {
-    const b = (c.baselines[metric] || {}).long;
-    const top = topScore[c.id];
-    const row = el("tr", {}, [
+  rows.forEach(({ c, b, scored, top }) => {
+    body.appendChild(el("tr", {}, [
       el("td", { text: c.title }),
       el("td", { class: "num", text: fmt(c.subscriber_count) }),
       el("td", { class: "num", text: b ? bval(b.median) : "—" }),
       el("td", { class: "num", text: b ? bval(b.mad) : "—" }),
       el("td", { class: "num", text: b ? b.sample_size : "—" }),
-      el("td", { class: "num", text: scoredCount[c.id] || 0 }),
+      el("td", { class: "num", text: scored }),
       el("td", { class: "num", text: top ? top.toFixed(2) + "×" : "—" }),
-    ]);
-    body.appendChild(row);
+    ]));
   });
   t.appendChild(body);
 }
 
-const STATE = { data: null, method: "velocity_v1", niche: "" };
+// ---------- main render ----------
+const STATE = {
+  data: null, method: "velocity_v1", niche: "", format: "all",
+  autoRefresh: true, lastLoadedAt: null, prevKpiValues: null,
+  currentScores: [], currentChannels: [], currentMetric: "views",
+  currentScoredCount: {}, currentTopScore: {}, channelById: {},
+};
 
 const METHOD_NOTES = {
   velocity_v1: "Scoring views/day ÷ the channel's typical views/day — age-normalized, so a young breakout can flag before it piles up absolute views.",
   median_ratio_v1: "Scoring raw views ÷ the channel's typical views. Young uploads sit low until views accumulate.",
 };
 
-function render() {
+function render(opts = {}) {
   const d = STATE.data, method = STATE.method, s = d.stats;
   const metric = d.methods[method] || "views";
-  const scores = d.scores.filter(x => x.method === method);
-  scores.forEach(x => x.__threshold = s.threshold);
+  STATE.channelById = Object.fromEntries(d.channels.map(c => [c.id, c]));
 
-  // Per-channel + total figures, derived from the selected method's scores only.
+  const byMethod = d.scores.filter(x => x.method === method);
+  byMethod.forEach(x => x.__threshold = s.threshold);
+  const scores = byMethod.filter(x =>
+    STATE.format === "all" || (STATE.format === "long" && !x.is_short) || (STATE.format === "short" && x.is_short));
+
+  renderNicheStrip(d, byMethod.filter(x =>
+    STATE.format === "all" || (STATE.format === "long" && !x.is_short) || (STATE.format === "short" && x.is_short)));
+
   const scoredCount = {}, topScore = {};
   for (const x of scores) {
     scoredCount[x.channel_id] = (scoredCount[x.channel_id] || 0) + 1;
     topScore[x.channel_id] = Math.max(topScore[x.channel_id] || 0, x.score);
   }
+  STATE.currentScores = scores;
+  STATE.currentChannels = d.channels;
+  STATE.currentMetric = metric;
+  STATE.currentScoredCount = scoredCount;
+  STATE.currentTopScore = topScore;
+
+  const sortedScores = [...scores].sort((a, b) => b.score - a.score);
   const outliers = scores.filter(x => x.is_outlier).length;
 
   document.getElementById("method-note").textContent = METHOD_NOTES[method] || "";
-  document.querySelectorAll("#method-toggle button").forEach(b =>
-    b.classList.toggle("active", b.dataset.method === method));
+  document.querySelectorAll("#method-toggle button").forEach(b => b.classList.toggle("active", b.dataset.method === method));
+  document.querySelectorAll("#format-toggle button").forEach(b => b.classList.toggle("active", b.dataset.format === STATE.format));
 
   const sel = document.getElementById("niche-select");
   if (sel.dataset.built !== JSON.stringify(d.niches)) {
@@ -430,52 +749,102 @@ function render() {
   document.getElementById("subline").innerHTML =
     `${nicheLabel} · last refreshed ${s.last_refreshed_at ? new Date(s.last_refreshed_at).toLocaleString() : "never"}`;
 
-  const k = document.getElementById("kpis"); k.innerHTML = "";
-  k.appendChild(kpi("Channels", comma(s.channels)));
-  k.appendChild(kpi("Videos", comma(s.videos)));
-  k.appendChild(kpi("Snapshots", comma(s.snapshots)));
-  k.appendChild(kpi("Baselines", comma(s.baselines)));
-  k.appendChild(kpi("Scored", comma(scores.length)));
-  k.appendChild(kpi("Outliers", comma(outliers), null, { accent: true, zero: outliers === 0 }));
+  renderKpis({ channels: s.channels, videos: s.videos, snapshots: s.snapshots, baselines: s.baselines, scored: scores.length, outliers }, !!opts.flashKpis);
+  renderHero(sortedScores);
 
-  const sc = document.getElementById("scatter"); sc.innerHTML = ""; sc.appendChild(scatter(scores));
-  const di = document.getElementById("dist"); di.innerHTML = ""; di.appendChild(distribution(scores));
+  document.getElementById("scatter").replaceChildren(scatter(scores));
+  document.getElementById("dist").replaceChildren(distribution(scores));
   renderLeaderboard(scores);
   renderChannels(d.channels, metric, scoredCount, topScore);
   renderInsights(d, scores, { outliers, metric });
 }
 
-async function load() {
-  const btn = document.getElementById("refresh");
+// ---------- live / polling ----------
+function relTime(ms) {
+  const sec = Math.round(ms / 1000);
+  if (sec < 5) return "just now";
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  return `${Math.round(min / 60)}h ago`;
+}
+function tickLiveText() {
+  const t = document.getElementById("live-text");
+  if (!STATE.lastLoadedAt) { t.textContent = "—"; return; }
+  t.textContent = (STATE.autoRefresh ? "Updated " : "Paused · updated ") + relTime(Date.now() - STATE.lastLoadedAt);
+}
+setInterval(tickLiveText, 1000);
+
+let pollTimer = null;
+function startPolling() { stopPolling(); pollTimer = setInterval(() => load({ background: true }), POLL_MS); }
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+function updateLiveDot() {
+  document.getElementById("live-dot").className = "live-dot " + (STATE.autoRefresh ? "live" : "paused");
+  document.getElementById("pause-toggle").textContent = STATE.autoRefresh ? "Pause" : "Resume";
+}
+
+async function load(opts = {}) {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
-  btn.disabled = true; status.hidden = false; status.className = ""; status.textContent = "Loading dashboard…";
-  content.hidden = true;
+  const btn = document.getElementById("refresh");
+  const isFirst = !STATE.data;
+  if (isFirst) {
+    status.hidden = false; status.className = ""; status.textContent = "Loading dashboard…";
+    content.hidden = true;
+  } else {
+    content.classList.add("dim");
+    btn.disabled = true;
+  }
   try {
     const qs = STATE.niche ? `?niche=${encodeURIComponent(STATE.niche)}` : "";
     const r = await fetch(`/api/dashboard${qs}`, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     STATE.data = await r.json();
-    render();
+    STATE.lastLoadedAt = Date.now();
+    render({ flashKpis: !!opts.background });
     status.hidden = true; content.hidden = false;
+    tickLiveText();
   } catch (e) {
-    status.className = "err"; status.textContent = "Failed to load: " + e.message;
+    if (isFirst) { status.className = "err"; status.textContent = "Failed to load: " + e.message; }
   } finally {
+    content.classList.remove("dim");
     btn.disabled = false;
   }
 }
-document.getElementById("refresh").addEventListener("click", load);
+
+document.getElementById("refresh").addEventListener("click", () => load());
 document.getElementById("method-toggle").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-method]");
   if (!b || b.dataset.method === STATE.method) return;
   STATE.method = b.dataset.method;
   if (STATE.data) render();
 });
+document.getElementById("format-toggle").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-format]");
+  if (!b || b.dataset.format === STATE.format) return;
+  STATE.format = b.dataset.format;
+  if (STATE.data) render();
+});
 document.getElementById("niche-select").addEventListener("change", (e) => {
   STATE.niche = e.target.value;
   load();
 });
-load();
+document.getElementById("pause-toggle").addEventListener("click", () => {
+  STATE.autoRefresh = !STATE.autoRefresh;
+  updateLiveDot();
+  if (STATE.autoRefresh) startPolling(); else stopPolling();
+});
+document.getElementById("leaderboard-search").addEventListener("input", (e) => {
+  SEARCH.leaderboard = e.target.value;
+  renderLeaderboard(STATE.currentScores);
+});
+document.getElementById("channels-search").addEventListener("input", (e) => {
+  SEARCH.channels = e.target.value;
+  renderChannels(STATE.currentChannels, STATE.currentMetric, STATE.currentScoredCount, STATE.currentTopScore);
+});
+
+updateLiveDot();
+load().then(startPolling);
 </script>
 </body>
 </html>
