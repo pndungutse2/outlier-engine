@@ -355,8 +355,17 @@ async function loadNiches() {
 async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
-  status.hidden = false; status.className = ""; status.textContent = "Loading…";
   content.hidden = true;
+  document.getElementById("token-dot").classList.remove("ok");
+
+  if (!getToken()) {
+    status.hidden = false; status.className = "";
+    status.textContent = "Enter your X-Job-Token above (same one used for /jobs/*) to load settings.";
+    document.getElementById("token-input").focus();
+    return;
+  }
+
+  status.hidden = false; status.className = ""; status.textContent = "Loading…";
   try {
     STATE.settings = await api("/admin/settings");
     fillSettingsForm(STATE.settings);
@@ -366,7 +375,6 @@ async function loadAll() {
   } catch (e) {
     status.className = "err";
     status.textContent = "Failed to load: " + e.message + (e.message.includes("401") || /token/i.test(e.message) ? " — check your X-Job-Token above." : "");
-    document.getElementById("token-dot").classList.remove("ok");
   }
 }
 
