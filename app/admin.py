@@ -18,6 +18,7 @@ from app.admin_auth import require_admin
 from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
 from app.discovery import discover_channels
+from app.explain import backfill_explanations
 from app.ingest import channel_values
 from app.models import (
     AppSettings,
@@ -74,6 +75,8 @@ class SettingsIn(BaseModel):
     discovery_queries_per_niche: int | None = Field(default=None, ge=0, le=10)
     transcription_enabled: bool | None = None
     transcription_max_per_run: int | None = Field(default=None, ge=0, le=50)
+    explanation_enabled: bool | None = None
+    explanation_max_per_run: int | None = Field(default=None, ge=0, le=100)
 
 
 @router.get("/settings")
@@ -344,6 +347,14 @@ async def explanation_detail(video_id: str, db: AsyncSession = Depends(get_db)):
         "error": row.error,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+
+
+@router.post("/explanations/run")
+async def run_explanations(db: AsyncSession = Depends(get_db)):
+    """Manual trigger — same as POST /jobs/explain, exposed here so
+    /settings can run a batch without a separate Basic Auth prompt."""
+    cfg = await get_app_settings(db)
+    return await backfill_explanations(db, cfg)
 
 
 @router.get("/billing")

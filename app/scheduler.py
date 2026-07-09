@@ -21,6 +21,7 @@ from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import SessionLocal
 from app.discovery import discover_channels
+from app.explain import backfill_explanations
 from app.ingest import refresh_all
 from app.models import AppSettings, Niche
 from app.transcribe import backfill_transcripts
@@ -85,6 +86,12 @@ async def heartbeat() -> None:
             logger.info("Heartbeat: transcription due")
             await backfill_transcripts(db, cfg)
             cfg.last_transcription_at = now
+            await db.commit()
+
+        if cfg.explanation_enabled:
+            logger.info("Heartbeat: explanation backfill due")
+            await backfill_explanations(db, cfg)
+            cfg.last_explanation_at = now
             await db.commit()
 
 

@@ -1,12 +1,18 @@
 """The "why is this breaking out" explainer: transcript + stats -> a short,
-grounded explanation. Lazy and cached — generated once per video, the first
-time a signed-in user clicks "Why?" and a transcript is (or becomes) ready,
-then shared as a cache read by every future click on that video by anyone.
+grounded explanation. Two ways an explanation gets made:
 
-Deliberately NOT proactive like app/transcribe.py's backfill: this is the
-one tier of the whole "why" feature that costs real per-call money, so it
-only ever runs against real demand (see app/models.py's ExplainerInterest
-for the same philosophy applied to transcript collection).
+1. On demand (explain_video) — the first time a signed-in user clicks
+   "Why?" on a video with a ready transcript. Paywall-gated (see
+   app/billing.py); the historical default, and still how a brand-new
+   video with no transcript yet gets one (an inline captions-only fetch).
+2. Proactively (backfill_explanations) — a scheduler-driven batch job,
+   same shape as app/transcribe.py's backfill, for outlier/interest-flagged
+   videos that already have a ready transcript. Added once real usage
+   proved gpt-4o-mini's per-call cost (a few tenths of a cent) was never
+   the reason to gate this behind demand — unlike Whisper, which still is.
+
+Both paths funnel through _generate_and_cache once a transcript is ready —
+that's the only place the prompt/model/error-handling logic lives.
 """
 
 import asyncio
@@ -14,14 +20,24 @@ import logging
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.billing import grant_access, has_capacity
 from app.config import settings
-from app.models import Channel, ChannelBaseline, Explanation, OutlierScore, Transcript, Video
+from app.models import (
+    AppSettings,
+    Channel,
+    ChannelBaseline,
+    ExplainerInterest,
+    Explanation,
+    OutlierScore,
+    Transcript,
+    Video,
+)
 from app.transcribe import ERROR_MAX_LEN, ensure_transcript
 
 logger = logging.getLogger("uvicorn.error")
@@ -214,17 +230,23 @@ async def explain_video(db: AsyncSession, video_id: str, subscriber_id: int) -> 
             await _upsert_explanation(db, pending_values)
             return {"status": "pending", "text": None}
 
-        context = await _build_context(db, video_id, transcript)
-        if context is None:
-            await _upsert_explanation(
-                db,
-                {
-                    "video_id": video_id, "status": "failed", "model": None, "text": None,
-                    "error": "video not found while building explanation context",
-                },
-            )
-            return {"status": "failed", "text": None}
+        result = await _generate_and_cache(db, video_id, transcript)
+        if result["status"] == "ok":
+            await grant_access(db, subscriber_id, video_id)
+        return result
 
+
+async def _generate_and_cache(db: AsyncSession, video_id: str, transcript: Transcript) -> dict:
+    """The pure generation step, given a video with a ready transcript — no
+    subscriber, no paywall, just context-build + LLM call + upsert. Shared
+    by explain_video (on-demand) and backfill_explanations (proactive)."""
+    context = await _build_context(db, video_id, transcript)
+    if context is None:
+        values = {
+            "video_id": video_id, "status": "failed", "model": None, "text": None,
+            "error": "video not found while building explanation context",
+        }
+    else:
         try:
             text = await _call_llm(context)
             if not text:
@@ -240,7 +262,71 @@ async def explain_video(db: AsyncSession, video_id: str, subscriber_id: int) -> 
                 "error": repr(e)[:ERROR_MAX_LEN],
             }
 
-        await _upsert_explanation(db, values)
-        if values["status"] == "ok":
-            await grant_access(db, subscriber_id, video_id)
-        return {"status": values["status"], "text": values["text"]}
+    await _upsert_explanation(db, values)
+    return {"status": values["status"], "text": values["text"]}
+
+
+async def _candidate_video_ids(db: AsyncSession, limit: int) -> list[str]:
+    """Outlier-flagged videos, or videos with at least one "Why?" click,
+    that already have a ready (status="ok") transcript but no real
+    (status="ok") explanation yet. Mirrors app/transcribe.py's
+    _candidate_video_ids, plus the transcript-readiness condition."""
+    latest_score = (
+        select(OutlierScore)
+        .distinct(OutlierScore.video_id, OutlierScore.method)
+        .order_by(OutlierScore.video_id, OutlierScore.method, OutlierScore.scored_at.desc())
+        .subquery()
+    )
+    score = aliased(OutlierScore, latest_score)
+    outlier_video_ids = select(score.video_id).where(score.is_outlier.is_(True))
+    interest_video_ids = select(ExplainerInterest.video_id).distinct()
+    ready_transcript_ids = select(Transcript.video_id).where(Transcript.status == "ok")
+
+    stmt = (
+        select(Video.id)
+        .distinct()
+        .outerjoin(Explanation, Explanation.video_id == Video.id)
+        .where(
+            or_(Video.id.in_(outlier_video_ids), Video.id.in_(interest_video_ids)),
+            Video.id.in_(ready_transcript_ids),
+            or_(Explanation.id.is_(None), Explanation.status != "ok"),
+        )
+        .limit(limit)
+    )
+    return (await db.execute(stmt)).scalars().all()
+
+
+async def backfill_explanations(
+    db: AsyncSession, cfg: AppSettings, limit: int | None = None
+) -> dict:
+    """Proactively generates explanations for outlier/interest-flagged
+    videos that already have a ready transcript. Never paywalled — this
+    isn't spent against any subscriber's free-tier count. Uses the same
+    per-video lock as the on-demand path so a live click and a backfill
+    pass can't double-call the LLM for the same video."""
+    cap = limit if limit is not None else cfg.explanation_max_per_run
+    video_ids = await _candidate_video_ids(db, cap)
+
+    by_status: dict[str, int] = {}
+    errored = 0
+    for video_id in video_ids:
+        try:
+            async with _explain_locks[video_id]:
+                existing = await _get_cached_explanation(db, video_id)
+                if existing is not None and existing.status == "ok":
+                    continue  # an on-demand click already finished this one
+                transcript = (
+                    await db.execute(select(Transcript).where(Transcript.video_id == video_id))
+                ).scalar_one_or_none()
+                if transcript is None or transcript.status != "ok":
+                    continue  # shouldn't happen given the candidate query, but safe
+                result = await _generate_and_cache(db, video_id, transcript)
+                by_status[result["status"]] = by_status.get(result["status"], 0) + 1
+        except Exception:
+            logger.exception("Explanation backfill failed unexpectedly for %s", video_id)
+            await db.rollback()
+            errored += 1
+
+    report = {"candidates": len(video_ids), "by_status": by_status, "errored": errored}
+    logger.info("Explanation backfill complete: %s", report)
+    return report

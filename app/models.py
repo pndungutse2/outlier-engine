@@ -138,9 +138,12 @@ class AppSettings(Base):
     discovery_queries_per_niche: Mapped[int] = mapped_column(Integer, default=2)
     transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     transcription_max_per_run: Mapped[int] = mapped_column(Integer, default=5)
+    explanation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    explanation_max_per_run: Mapped[int] = mapped_column(Integer, default=20)
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_transcription_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_explanation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

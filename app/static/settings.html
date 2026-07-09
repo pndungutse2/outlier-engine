@@ -271,10 +271,31 @@
 
     <div class="card">
       <h2>Explanations</h2>
-      <p class="note">The LLM "why is this breaking out" explainer — generated lazily, the first time a
-        signed-in user clicks "Why?" on a video with a ready transcript, then cached for every future click on
-        that video. No batch job here; this is read-only visibility into what's accumulated from real clicks.</p>
-      <div id="explanation-stats" class="sub"></div>
+      <p class="note">The LLM "why is this breaking out" explainer. Generated on demand when a signed-in user
+        clicks "Why?", or proactively for outlier/interest-flagged videos with a ready transcript — cheap enough
+        (a fraction of a cent per call) that there's no real reason to wait on real clicks. Starts off; flip on
+        once you're comfortable with the collected counts below.</p>
+
+      <div class="toggle-row">
+        <input type="checkbox" id="s-explanation_enabled" />
+        <label for="s-explanation_enabled">Proactive backfill enabled</label>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="s-explanation_max_per_run">Max videos / run</label>
+          <input type="number" id="s-explanation_max_per_run" min="0" max="100" />
+        </div>
+        <div class="field">
+          <label>Last run</label>
+          <div class="sub" id="s-last_explanation_at">—</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="save-explanation-settings" class="primary">Save</button>
+        <button id="run-explain">Run backfill now</button>
+      </div>
+      <div class="toast" id="explanations-toast"></div>
+      <div id="explanation-stats" class="sub" style="margin:14px 0 0"></div>
     </div>
 
     <div class="card">
@@ -347,6 +368,9 @@ function fillSettingsForm(s) {
   document.getElementById("s-transcription_enabled").checked = s.transcription_enabled;
   document.getElementById("s-transcription_max_per_run").value = s.transcription_max_per_run;
   document.getElementById("s-last_transcription_at").textContent = fmtDate(s.last_transcription_at);
+  document.getElementById("s-explanation_enabled").checked = s.explanation_enabled;
+  document.getElementById("s-explanation_max_per_run").value = s.explanation_max_per_run;
+  document.getElementById("s-last_explanation_at").textContent = fmtDate(s.last_explanation_at);
 }
 
 function readSettingsForm() {
@@ -361,6 +385,8 @@ function readSettingsForm() {
     discovery_queries_per_niche: Number(document.getElementById("s-discovery_queries_per_niche").value),
     transcription_enabled: document.getElementById("s-transcription_enabled").checked,
     transcription_max_per_run: Number(document.getElementById("s-transcription_max_per_run").value),
+    explanation_enabled: document.getElementById("s-explanation_enabled").checked,
+    explanation_max_per_run: Number(document.getElementById("s-explanation_max_per_run").value),
   };
 }
 
@@ -611,6 +637,25 @@ document.getElementById("run-transcribe").addEventListener("click", async (e) =>
       `${r.candidates} candidate(s): ${JSON.stringify(r.by_status)}.`, true);
     await loadTranscriptStats();
   } catch (e2) { toast("transcripts-toast", `Run failed: ${e2.message}`, false); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+});
+
+document.getElementById("save-explanation-settings").addEventListener("click", async () => {
+  try {
+    STATE.settings = await api("/admin/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
+    fillSettingsForm(STATE.settings);
+    toast("explanations-toast", "Settings saved.", true);
+  } catch (e) { toast("explanations-toast", `Save failed: ${e.message}`, false); }
+});
+
+document.getElementById("run-explain").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; const orig = btn.textContent; btn.textContent = "Running…";
+  try {
+    const r = await api("/admin/explanations/run", { method: "POST" });
+    toast("explanations-toast",
+      `${r.candidates} candidate(s): ${JSON.stringify(r.by_status)}.`, true);
+    await loadExplanationStats();
+  } catch (e2) { toast("explanations-toast", `Run failed: ${e2.message}`, false); }
   finally { btn.disabled = false; btn.textContent = orig; }
 });
 

@@ -15,6 +15,7 @@ from app.admin_auth import require_admin
 from app.analyze import compute_baselines_and_score
 from app.db import get_db
 from app.discovery import discover_channels
+from app.explain import backfill_explanations
 from app.ingest import refresh_all, seed_channels
 from app.models import AppSettings, Niche
 from app.transcribe import backfill_transcripts
@@ -84,3 +85,18 @@ async def run_transcribe(db: AsyncSession = Depends(get_db)):
         await db.commit()
         await db.refresh(cfg)
     return await backfill_transcripts(db, cfg)
+
+
+@router.post("/explain")
+async def run_explain(db: AsyncSession = Depends(get_db)):
+    """Run the explanation-generation backfill for outlier/interest-flagged
+    videos that already have a ready transcript but no answer yet. Manual
+    equivalent of what the scheduler does automatically when
+    app_settings.explanation_enabled is on — see /settings. Calls OpenAI."""
+    cfg = (await db.execute(select(AppSettings).where(AppSettings.id == 1))).scalar_one_or_none()
+    if cfg is None:
+        cfg = AppSettings(id=1)
+        db.add(cfg)
+        await db.commit()
+        await db.refresh(cfg)
+    return await backfill_explanations(db, cfg)
