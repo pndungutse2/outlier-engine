@@ -285,6 +285,25 @@ async def transcript_stats(db: AsyncSession = Depends(get_db)):
     }
 
 
+@router.get("/transcripts/{video_id}")
+async def transcript_detail(video_id: str, db: AsyncSession = Depends(get_db)):
+    """One video's raw transcript row — mainly for debugging a status="failed"
+    row's error text, which the aggregate /transcripts counts don't show."""
+    row = (
+        await db.execute(select(Transcript).where(Transcript.video_id == video_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "no transcript attempted for this video yet")
+    return {
+        "video_id": row.video_id,
+        "status": row.status,
+        "source": row.source,
+        "language": row.language,
+        "error": row.error,
+        "fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
+    }
+
+
 @router.post("/transcripts/run")
 async def run_transcripts(db: AsyncSession = Depends(get_db)):
     """Manual trigger — same as POST /jobs/transcribe, exposed here so
