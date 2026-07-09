@@ -1060,9 +1060,11 @@ document.getElementById("signup-form").addEventListener("submit", async (e) => {
 });
 
 // ---------- sign-in gate ----------
-const GATE_DELAY_MS = 3 * 60 * 1000; // free preview window before the soft gate appears
-const GATE_DISMISS_KEY = "gate_dismissed"; // sessionStorage — reappears on the next visit
-let gateTimer = null;
+const GATE_DELAY_MS = 3 * 60 * 1000;     // free preview before the first prompt
+const GATE_REPROMPT_MS = 7 * 60 * 1000;  // "Maybe later" buys this long before it asks again — not forever
+let nextGateAt = null; // timestamp (ms); null = nothing scheduled (logged in, or not yet established)
+
+function scheduleGate(delayMs) { nextGateAt = Date.now() + delayMs; }
 
 function renderAccountArea(data) {
   const box = document.getElementById("account-area");
@@ -1117,15 +1119,27 @@ async function fetchAuthState() {
 }
 
 async function checkAuth() {
-  clearTimeout(gateTimer);
   const data = await fetchAuthState();
   renderAccountArea(data);
   if (data.logged_in) {
+    nextGateAt = null;
     hideGate();
-  } else if (!sessionStorage.getItem(GATE_DISMISS_KEY)) {
-    gateTimer = setTimeout(showGate, GATE_DELAY_MS);
+  } else if (nextGateAt === null) {
+    scheduleGate(GATE_DELAY_MS);
   }
 }
+
+// A cheap, network-free tick separate from checkAuth's async network call —
+// checkAuth() now runs every 30s (piggybacked in startPolling for presence
+// pings), and if IT also reset the gate's timer on every call, the gate
+// would never fire: 30s < the 3-minute delay, so it'd perpetually get
+// cleared before reaching zero. This just checks "is it time yet?" without
+// touching the schedule, so periodic auth checks can't push it out forever.
+setInterval(() => {
+  if (nextGateAt !== null && Date.now() >= nextGateAt && document.getElementById("gate-overlay").hidden) {
+    showGate();
+  }
+}, 5000);
 
 // Catch the "logged in on another tab, switched back to this one" case even
 // before the gate has ever shown (e.g. they hit "Sign in" long before the
@@ -1135,8 +1149,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.getElementById("gate-dismiss").addEventListener("click", () => {
-  sessionStorage.setItem(GATE_DISMISS_KEY, "1");
   hideGate();
+  scheduleGate(GATE_REPROMPT_MS);
 });
 
 document.getElementById("gate-form").addEventListener("submit", async (e) => {
