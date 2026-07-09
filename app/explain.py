@@ -9,7 +9,9 @@ only ever runs against real demand (see app/models.py's ExplainerInterest
 for the same philosophy applied to transcript collection).
 """
 
+import asyncio
 import logging
+from collections import defaultdict
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -22,6 +24,14 @@ from app.models import Channel, ChannelBaseline, Explanation, OutlierScore, Tran
 from app.transcribe import ERROR_MAX_LEN, ensure_transcript
 
 logger = logging.getLogger("uvicorn.error")
+
+# Serializes generation per video_id — without this, concurrent first-clicks
+# on the same video each ran the full transcript-fetch + LLM pipeline
+# independently (confirmed via production load test: N simultaneous clicks
+# on an unexplained video = N separate paid OpenAI calls, with only the last
+# DB write surviving). Single-worker deployment, same pattern as
+# _dashboard_cache_locks in app/api.py.
+_explain_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 MODEL_NAME = "gpt-4o-mini"
 TRANSCRIPT_CHAR_CAP = 6000  # bounds cost per call; long videos lose late-video context
@@ -142,61 +152,74 @@ async def _upsert_explanation(db: AsyncSession, values: dict) -> None:
         logger.exception("Explanation upsert failed for %s", values.get("video_id"))
 
 
+async def _get_cached_explanation(db: AsyncSession, video_id: str) -> Explanation | None:
+    return (
+        await db.execute(select(Explanation).where(Explanation.video_id == video_id))
+    ).scalar_one_or_none()
+
+
 async def explain_video(db: AsyncSession, video_id: str) -> dict:
     """The orchestrator behind POST /explain-interest for signed-in users.
     Returns {"status": "ok"|"pending"|"failed", "text": str | None}."""
-    existing = (
-        await db.execute(select(Explanation).where(Explanation.video_id == video_id))
-    ).scalar_one_or_none()
+    existing = await _get_cached_explanation(db, video_id)
     if existing is not None and existing.status == "ok":
         return {"status": "ok", "text": existing.text}
 
-    if not settings.openai_api_key:
-        return {"status": "pending", "text": None}
+    async with _explain_locks[video_id]:
+        # Another request may have finished generating while we waited.
+        existing = await _get_cached_explanation(db, video_id)
+        if existing is not None and existing.status == "ok":
+            return {"status": "ok", "text": existing.text}
 
-    transcript = (
-        await db.execute(select(Transcript).where(Transcript.video_id == video_id))
-    ).scalar_one_or_none()
-    if transcript is None or transcript.status != "ok":
+        if not settings.openai_api_key:
+            return {"status": "pending", "text": None}
+
+        transcript = (
+            await db.execute(select(Transcript).where(Transcript.video_id == video_id))
+        ).scalar_one_or_none()
+        if transcript is None or transcript.status != "ok":
+            try:
+                # Captions only (allow_whisper=False) — fast enough to do
+                # inline on a request the user is waiting on; Whisper stays
+                # backfill-only.
+                transcript = await ensure_transcript(db, video_id, allow_whisper=False)
+            except Exception:
+                logger.exception("Inline transcript fetch failed for %s", video_id)
+                transcript = None
+
+        if transcript is None or transcript.status != "ok" or not transcript.text:
+            pending_values = {
+                "video_id": video_id, "status": "pending", "model": None,
+                "text": None, "error": None,
+            }
+            await _upsert_explanation(db, pending_values)
+            return {"status": "pending", "text": None}
+
+        context = await _build_context(db, video_id, transcript)
+        if context is None:
+            await _upsert_explanation(
+                db,
+                {
+                    "video_id": video_id, "status": "failed", "model": None, "text": None,
+                    "error": "video not found while building explanation context",
+                },
+            )
+            return {"status": "failed", "text": None}
+
         try:
-            # Captions only (allow_whisper=False) — fast enough to do inline
-            # on a request the user is waiting on; Whisper stays backfill-only.
-            transcript = await ensure_transcript(db, video_id, allow_whisper=False)
-        except Exception:
-            logger.exception("Inline transcript fetch failed for %s", video_id)
-            transcript = None
+            text = await _call_llm(context)
+            if not text:
+                raise RuntimeError("empty response from LLM")
+            values = {
+                "video_id": video_id, "status": "ok", "model": MODEL_NAME,
+                "text": text, "error": None,
+            }
+        except Exception as e:
+            logger.exception("Explanation generation failed for %s", video_id)
+            values = {
+                "video_id": video_id, "status": "failed", "model": MODEL_NAME, "text": None,
+                "error": repr(e)[:ERROR_MAX_LEN],
+            }
 
-    if transcript is None or transcript.status != "ok" or not transcript.text:
-        pending_values = {
-            "video_id": video_id, "status": "pending", "model": None, "text": None, "error": None,
-        }
-        await _upsert_explanation(db, pending_values)
-        return {"status": "pending", "text": None}
-
-    context = await _build_context(db, video_id, transcript)
-    if context is None:
-        await _upsert_explanation(
-            db,
-            {
-                "video_id": video_id, "status": "failed", "model": None, "text": None,
-                "error": "video not found while building explanation context",
-            },
-        )
-        return {"status": "failed", "text": None}
-
-    try:
-        text = await _call_llm(context)
-        if not text:
-            raise RuntimeError("empty response from LLM")
-        values = {
-            "video_id": video_id, "status": "ok", "model": MODEL_NAME, "text": text, "error": None,
-        }
-    except Exception as e:
-        logger.exception("Explanation generation failed for %s", video_id)
-        values = {
-            "video_id": video_id, "status": "failed", "model": MODEL_NAME, "text": None,
-            "error": repr(e)[:ERROR_MAX_LEN],
-        }
-
-    await _upsert_explanation(db, values)
-    return {"status": values["status"], "text": values["text"]}
+        await _upsert_explanation(db, values)
+        return {"status": values["status"], "text": values["text"]}

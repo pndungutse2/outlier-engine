@@ -305,3 +305,22 @@ async def explanation_stats(db: AsyncSession = Depends(get_db)):
         "pending": by_status.get("pending", 0),
         "failed": by_status.get("failed", 0),
     }
+
+
+@router.get("/explanations/{video_id}")
+async def explanation_detail(video_id: str, db: AsyncSession = Depends(get_db)):
+    """One video's raw explanation row — mainly for debugging a status="failed"
+    row's error text, which the aggregate /explanations counts don't show."""
+    row = (
+        await db.execute(select(Explanation).where(Explanation.video_id == video_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "no explanation attempted for this video yet")
+    return {
+        "video_id": row.video_id,
+        "status": row.status,
+        "model": row.model,
+        "text": row.text,
+        "error": row.error,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
