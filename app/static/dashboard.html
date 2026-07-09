@@ -132,9 +132,6 @@
   .insights ul { margin: 0; padding-left: 18px; }
   .insights li { font-size: 13.5px; line-height: 1.55; margin-bottom: 7px; color: var(--text-secondary); }
   .insights li b { color: var(--text-primary); font-weight: 600; }
-  .next { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
-  .next .h { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
-    color: var(--muted); margin-bottom: 8px; }
 
   svg { width: 100%; height: auto; display: block; }
   .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
@@ -698,16 +695,6 @@ function renderInsights(d, scores, derived) {
   push(`Baselines exist for <b>${s.baselines}</b> channel/metric/format groups; <b>${noBaseline}</b> channel${noBaseline===1?"":"s"} lack a ${metric} baseline yet.`);
   push(`Corpus so far: <b>${comma(s.videos)}</b> videos across <b>${s.channels}</b> channels, <b>${comma(s.snapshots)}</b> stat snapshots.`);
   box.appendChild(ul);
-  const next = el("div", { class: "next" });
-  next.appendChild(el("div", { class: "h", text: "What we can do next" }));
-  const ul2 = el("ul");
-  const push2 = (t) => ul2.appendChild(el("li", { text: t }));
-  push2("Turn on automated channel discovery from /settings and give each niche a few search keywords, so its channel list grows without hand-picking @handles.");
-  push2("Compare the two scoring methods above against your eyeball judgment of the niche — velocity flags young breakouts early, raw views favor videos that already piled up views.");
-  push2("Widen a thin niche's corpus (more channels) so its baselines are denser and rare breakouts actually stand out.");
-  push2("Milestone 2: transcribe + embed the flagged outliers to explain why they broke out.");
-  next.appendChild(ul2);
-  box.appendChild(next);
 }
 
 // ---------- sortable tables ----------
