@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from youtube_transcript_api import (
@@ -40,6 +41,10 @@ from app.config import settings
 from app.models import AppSettings, ExplainerInterest, OutlierScore, Transcript, Video
 
 logger = logging.getLogger("uvicorn.error")
+
+# Transcript.error is String(255) — real yt-dlp/OpenAI failures (YouTube's
+# bot-check message in particular) can run to several hundred characters.
+ERROR_MAX_LEN = 255
 
 
 def _fetch_captions_sync(video_id: str) -> tuple[str, str, str] | None:
@@ -140,7 +145,7 @@ async def ensure_transcript(db: AsyncSession, video_id: str) -> Transcript:
         except Exception as e:
             logger.exception("Whisper transcription failed for %s", video_id)
             whisper_result = None
-            whisper_error = repr(e)
+            whisper_error = repr(e)[:ERROR_MAX_LEN]
 
         if whisper_result is not None:
             text, language = whisper_result
@@ -169,6 +174,20 @@ async def ensure_transcript(db: AsyncSession, video_id: str) -> Transcript:
     await db.commit()
     row_stmt = select(Transcript).where(Transcript.video_id == video_id)
     return (await db.execute(row_stmt)).scalar_one()
+
+
+async def _ensure_transcript_safe(db: AsyncSession, video_id: str) -> Transcript | None:
+    """ensure_transcript, but a single video's failure (DB error, unexpected
+    exception from a tier) can't sink the whole batch — mirrors refresh_all's
+    per-channel isolation in app/ingest.py."""
+    try:
+        return await ensure_transcript(db, video_id)
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Transcript upsert failed for %s", video_id)
+    except Exception:
+        logger.exception("Transcript cascade failed unexpectedly for %s", video_id)
+    return None
 
 
 async def _candidate_video_ids(db: AsyncSession, limit: int) -> list[str]:
@@ -207,12 +226,21 @@ async def backfill_transcripts(
 
     by_status: dict[str, int] = {}
     by_source: dict[str, int] = {}
+    errored = 0
     for video_id in video_ids:
-        transcript = await ensure_transcript(db, video_id)
+        transcript = await _ensure_transcript_safe(db, video_id)
+        if transcript is None:
+            errored += 1
+            continue
         by_status[transcript.status] = by_status.get(transcript.status, 0) + 1
         if transcript.source:
             by_source[transcript.source] = by_source.get(transcript.source, 0) + 1
 
-    report = {"candidates": len(video_ids), "by_status": by_status, "by_source": by_source}
+    report = {
+        "candidates": len(video_ids),
+        "by_status": by_status,
+        "by_source": by_source,
+        "errored": errored,
+    }
     logger.info("Transcription backfill complete: %s", report)
     return report
