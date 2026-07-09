@@ -99,7 +99,10 @@ async def upsert_niche(slug: str, body: NicheIn, db: AsyncSession = Depends(get_
     n.min_videos = body.min_videos
     n.active = body.active
     await db.commit()
-    return _niche_dict(n)
+    count = (
+        await db.execute(select(func.count()).select_from(Channel).where(Channel.niche == slug))
+    ).scalar_one()
+    return _niche_dict(n, count)
 
 
 @router.delete("/niches/{slug}")
