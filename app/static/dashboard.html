@@ -181,6 +181,23 @@
 
   #status { font-size: 13px; color: var(--muted); padding: 60px 0; text-align: center; }
   .err { color: var(--critical); }
+
+  /* ---------- newsletter banner ---------- */
+  .signup-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 18px; box-shadow: var(--shadow); }
+  .signup-copy { flex: 1 1 220px; min-width: 0; }
+  .signup-title { font-size: 13.5px; font-weight: 650; }
+  .signup-sub { font-size: 12.5px; color: var(--text-secondary); }
+  .signup-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .signup-form input[type="email"] { font-size: 13px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; width: 220px; }
+  .signup-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+  .signup-msg { font-size: 12.5px; }
+  .signup-msg.ok { color: var(--good); }
+  .signup-msg.bad { color: var(--critical); }
+  .signup-close { background: transparent; border: 0; color: var(--muted); cursor: pointer;
+    font-size: 16px; line-height: 1; padding: 4px; }
 </style>
 </head>
 <body>
@@ -200,6 +217,21 @@
       <button type="button" id="refresh">↻ Refresh</button>
     </div>
   </header>
+
+  <div class="signup-banner" id="signup-banner" hidden>
+    <div class="signup-copy">
+      <div class="signup-title">Get the weekly outlier digest — free</div>
+      <div class="signup-sub">Top breakouts per niche, once a week. No spam, unsubscribe anytime.</div>
+    </div>
+    <form class="signup-form" id="signup-form">
+      <input type="text" name="company" class="signup-hp" tabindex="-1" autocomplete="off" />
+      <input type="email" id="signup-email" placeholder="you@example.com" required />
+      <select id="signup-niche"><option value="">All niches</option></select>
+      <button type="submit" class="ghost">Subscribe</button>
+      <span class="signup-msg" id="signup-msg"></span>
+    </form>
+    <button type="button" class="signup-close" id="signup-close" aria-label="Dismiss">×</button>
+  </div>
 
   <div id="status">Loading dashboard…</div>
   <div id="content" hidden>
@@ -742,6 +774,10 @@ function render(opts = {}) {
     sel.appendChild(el("option", { value: "", text: `All niches (${d.niches.length})` }));
     d.niches.forEach(n => sel.appendChild(el("option", { value: n, text: n })));
     sel.dataset.built = JSON.stringify(d.niches);
+
+    const signupSel = document.getElementById("signup-niche");
+    signupSel.querySelectorAll("option:not(:first-child)").forEach(o => o.remove());
+    d.niches.forEach(n => signupSel.appendChild(el("option", { value: n, text: n })));
   }
   sel.value = STATE.niche || "";
 
@@ -841,6 +877,39 @@ document.getElementById("leaderboard-search").addEventListener("input", (e) => {
 document.getElementById("channels-search").addEventListener("input", (e) => {
   SEARCH.channels = e.target.value;
   renderChannels(STATE.currentChannels, STATE.currentMetric, STATE.currentScoredCount, STATE.currentTopScore);
+});
+
+// ---------- newsletter signup ----------
+const SIGNUP_DISMISS_KEY = "newsletter_dismissed";
+if (!localStorage.getItem(SIGNUP_DISMISS_KEY)) document.getElementById("signup-banner").hidden = false;
+
+document.getElementById("signup-close").addEventListener("click", () => {
+  localStorage.setItem(SIGNUP_DISMISS_KEY, "1");
+  document.getElementById("signup-banner").hidden = true;
+});
+
+document.getElementById("signup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("signup-msg");
+  const email = document.getElementById("signup-email").value.trim();
+  const niche = document.getElementById("signup-niche").value || null;
+  const company = e.target.elements.company.value; // honeypot
+  msg.className = "signup-msg"; msg.textContent = "";
+  try {
+    const r = await fetch("/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, niche, company }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+    msg.className = "signup-msg ok"; msg.textContent = "Subscribed — welcome aboard.";
+    localStorage.setItem(SIGNUP_DISMISS_KEY, "1");
+    document.getElementById("signup-email").value = "";
+    setTimeout(() => { document.getElementById("signup-banner").hidden = true; }, 2500);
+  } catch (err) {
+    msg.className = "signup-msg bad"; msg.textContent = err.message;
+  }
 });
 
 updateLiveDot();

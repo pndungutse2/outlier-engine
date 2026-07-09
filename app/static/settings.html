@@ -78,6 +78,10 @@
   .toast.bad { background: rgba(208,59,59,0.1); color: var(--critical); }
   .add-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 14px; }
   .add-form .field { flex: 1 1 180px; margin-bottom: 0; }
+  .digest-item { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .digest-item:last-child { border-bottom: none; }
+  .digest-item .t { font-weight: 600; }
+  .digest-item .m { color: var(--text-secondary); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -198,6 +202,33 @@
       <div class="toast" id="channel-toast"></div>
     </div>
 
+    <div class="card">
+      <h2>Newsletter subscribers</h2>
+      <p class="note">Captured from the "Get the weekly outlier digest" banner on the dashboard. There's no
+        email-sending wired up yet — export the list below and send manually (Mailchimp, ConvertKit, a plain BCC)
+        until that's worth building.</p>
+      <div id="subscriber-stats" class="sub" style="margin-bottom:12px"></div>
+      <div class="actions">
+        <button id="export-csv" class="small" type="button">Export CSV</button>
+      </div>
+      <div class="toast" id="subscribers-toast"></div>
+    </div>
+
+    <div class="card">
+      <h2>This week's digest preview</h2>
+      <p class="note">Top outliers from the last 7 days for a niche — copy this into whatever tool sends the
+        actual email.</p>
+      <div class="add-form" style="margin-top:0; margin-bottom:12px">
+        <div class="field">
+          <label for="digest-niche">Niche</label>
+          <select id="digest-niche"><option value="">All niches</option></select>
+        </div>
+        <button id="load-digest" type="button">Load preview</button>
+        <button id="copy-digest" type="button" class="small">Copy as text</button>
+      </div>
+      <div id="digest-preview"></div>
+    </div>
+
   </div>
 </div>
 
@@ -238,7 +269,7 @@ function toast(id, message, ok) {
 
 function fmtDate(iso) { return iso ? new Date(iso).toLocaleString() : "never"; }
 
-const STATE = { settings: null, niches: [] };
+const STATE = { settings: null, niches: [], subscribers: null };
 
 function fillSettingsForm(s) {
   document.getElementById("s-scheduler_enabled").checked = s.scheduler_enabled;
@@ -345,6 +376,20 @@ function renderNiches(niches) {
   const sel = document.getElementById("add-channel-niche");
   sel.innerHTML = "";
   niches.forEach(n => sel.appendChild(el("option", { value: n.slug, text: n.slug })));
+
+  const digestSel = document.getElementById("digest-niche");
+  digestSel.querySelectorAll("option:not(:first-child)").forEach(o => o.remove());
+  niches.forEach(n => digestSel.appendChild(el("option", { value: n.slug, text: n.slug })));
+}
+
+async function loadSubscribers() {
+  const data = await api("/admin/subscribers");
+  STATE.subscribers = data;
+  const box = document.getElementById("subscriber-stats");
+  const byNiche = Object.entries(data.by_niche).map(([n, c]) => `${n}: ${c}`).join(" · ");
+  box.innerHTML = "";
+  box.appendChild(el("div", { text: `${data.total} active subscriber${data.total === 1 ? "" : "s"}` }));
+  if (byNiche) box.appendChild(el("div", { text: byNiche }));
 }
 
 async function loadNiches() {
@@ -370,6 +415,7 @@ async function loadAll() {
     STATE.settings = await api("/admin/settings");
     fillSettingsForm(STATE.settings);
     await loadNiches();
+    await loadSubscribers();
     status.hidden = true; content.hidden = false;
     document.getElementById("token-dot").classList.add("ok");
   } catch (e) {
@@ -438,6 +484,61 @@ document.getElementById("add-channel").addEventListener("click", async () => {
     toast("channel-toast", `Added "${r.title}" to ${r.niche}.`, true);
     await loadNiches();
   } catch (e) { toast("channel-toast", `Add failed: ${e.message}`, false); }
+});
+
+document.getElementById("export-csv").addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  try {
+    const r = await fetch("/admin/subscribers.csv", { headers: { "X-Job-Token": getToken() } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "subscribers.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    toast("subscribers-toast", `Export failed: ${err.message}`, false);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("load-digest").addEventListener("click", async () => {
+  const niche = document.getElementById("digest-niche").value;
+  const box = document.getElementById("digest-preview");
+  box.textContent = "Loading…";
+  try {
+    const qs = niche ? `?niche=${encodeURIComponent(niche)}` : "";
+    const r = await api(`/admin/newsletter/digest${qs}`);
+    box.innerHTML = "";
+    if (!r.items.length) {
+      box.appendChild(el("div", { class: "sub", text: "No outliers in the last 7 days for this selection." }));
+      return;
+    }
+    r.items.forEach((item, i) => {
+      box.appendChild(el("div", { class: "digest-item" }, [
+        el("div", { class: "t", text: `${i + 1}. ${item.title}` }),
+        el("div", { class: "m", text: `${item.channel} · ${item.niche} · ${item.score.toFixed(2)}× · ${item.url}` }),
+      ]));
+    });
+  } catch (e) {
+    box.innerHTML = "";
+    box.appendChild(el("div", { class: "sub err", text: `Failed to load: ${e.message}` }));
+  }
+});
+
+document.getElementById("copy-digest").addEventListener("click", async () => {
+  const items = document.querySelectorAll("#digest-preview .digest-item");
+  const text = [...items].map(it => it.textContent).join("\n\n");
+  if (!text) { toast("settings-toast", "Load a digest preview first.", false); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("settings-toast", "Digest copied as text.", true);
+  } catch {
+    toast("settings-toast", "Clipboard access denied by the browser.", false);
+  }
 });
 
 loadAll();

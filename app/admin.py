@@ -3,9 +3,12 @@
 seeds.yaml/config.py and redeploying. Token-protected like /jobs/*.
 """
 
+import csv
+import io
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,6 +19,8 @@ from app.discovery import discover_channels
 from app.ingest import channel_values
 from app.jobs import require_job_token
 from app.models import AppSettings, Channel, Niche
+from app.subscribers import digest as build_digest
+from app.subscribers import list_subscribers
 from app.youtube import YouTubeClient
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_job_token)])
@@ -152,3 +157,51 @@ async def add_channel(body: AddChannelIn, db: AsyncSession = Depends(get_db)):
     await db.execute(stmt)
     await db.commit()
     return {"added": values["id"], "title": values["title"], "niche": body.niche}
+
+
+@router.get("/subscribers")
+async def read_subscribers(db: AsyncSession = Depends(get_db)):
+    """Active subscriber list + a per-niche breakdown, for the /settings page."""
+    subs = await list_subscribers(db)
+    by_niche: dict[str, int] = {}
+    for s in subs:
+        key = s.niche or "all"
+        by_niche[key] = by_niche.get(key, 0) + 1
+    return {
+        "total": len(subs),
+        "by_niche": by_niche,
+        "subscribers": [
+            {
+                "email": s.email,
+                "name": s.name,
+                "niche": s.niche,
+                "source": s.source,
+                "subscribed_at": s.subscribed_at.isoformat() if s.subscribed_at else None,
+            }
+            for s in subs
+        ],
+    }
+
+
+@router.get("/subscribers.csv")
+async def export_subscribers_csv(db: AsyncSession = Depends(get_db)):
+    """CSV export — for pasting the list into Mailchimp/ConvertKit/etc. until
+    real email sending is wired up (see app/subscribers.py)."""
+    subs = await list_subscribers(db)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["email", "name", "niche", "source", "subscribed_at"])
+    for s in subs:
+        w.writerow([s.email, s.name or "", s.niche or "all", s.source, s.subscribed_at.isoformat() if s.subscribed_at else ""])
+    buf.seek(0)
+    return StreamingResponse(
+        buf, media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=subscribers.csv"},
+    )
+
+
+@router.get("/newsletter/digest")
+async def newsletter_digest(niche: str | None = None, db: AsyncSession = Depends(get_db)):
+    """This week's top outliers for a niche (or all) — the raw material for a
+    manual newsletter send. No email goes out from here."""
+    return {"niche": niche, "items": await build_digest(db, niche)}

@@ -131,3 +131,22 @@ class AppSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class Subscriber(Base):
+    """Newsletter lead capture — email + light preferences, no password.
+    Free now; the plan is a login (email+password or magic link) gets added
+    only once there's a paywalled feature that actually needs one."""
+
+    __tablename__ = "subscribers"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(200))
+    niche: Mapped[str | None] = mapped_column(String(50))  # preferred niche; None = all niches
+    source: Mapped[str] = mapped_column(String(50), default="dashboard")
+    unsubscribe_token: Mapped[str] = mapped_column(String(43), unique=True, index=True)
+    subscribed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

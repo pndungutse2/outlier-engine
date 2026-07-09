@@ -5,8 +5,9 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -14,10 +15,41 @@ from sqlalchemy.orm import aliased
 from app.db import get_db
 from app.models import Channel, ChannelBaseline, OutlierScore, StatSnapshot, Video
 from app.scoring import OUTLIER_THRESHOLD
+from app.subscribers import InvalidEmail
+from app.subscribers import subscribe as subscribe_email
+from app.subscribers import unsubscribe as unsubscribe_email
 
 router = APIRouter(tags=["outliers"])
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+class SubscribeIn(BaseModel):
+    email: str
+    name: str | None = None
+    niche: str | None = None
+    # honeypot: real users never fill this (hidden via CSS); bots often do.
+    company: str | None = None
+
+
+@router.post("/subscribe")
+async def subscribe_endpoint(body: SubscribeIn, db: AsyncSession = Depends(get_db)):
+    """Public newsletter signup — no token required. Free for now; see
+    app/subscribers.py for why there's no email-sending here yet."""
+    if body.company:
+        return {"ok": True}  # honeypot tripped — pretend success, do nothing
+    try:
+        sub = await subscribe_email(db, body.email, body.name, body.niche)
+    except InvalidEmail:
+        raise HTTPException(status_code=422, detail="that doesn't look like a valid email")
+    return {"ok": True, "email": sub.email}
+
+
+@router.get("/unsubscribe", response_class=HTMLResponse)
+async def unsubscribe_endpoint(token: str, db: AsyncSession = Depends(get_db)):
+    ok = await unsubscribe_email(db, token)
+    msg = "You're unsubscribed — sorry to see you go." if ok else "That link isn't valid (already used, or mistyped)."
+    return f"<!doctype html><meta charset=utf-8><body style='font:15px system-ui;padding:40px;text-align:center'>{msg}</body>"
 
 
 @router.get("/outliers")
