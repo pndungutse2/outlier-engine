@@ -126,9 +126,14 @@ async def transcribe_with_whisper(video_id: str) -> tuple[str, str | None] | Non
         shutil.rmtree(os.path.dirname(audio_path), ignore_errors=True)
 
 
-async def ensure_transcript(db: AsyncSession, video_id: str) -> Transcript:
+async def ensure_transcript(
+    db: AsyncSession, video_id: str, allow_whisper: bool = True
+) -> Transcript:
     """Run the cascade for one video and upsert the result. Always re-attempts
-    when called directly — backfill_transcripts is what skips already-ok rows."""
+    when called directly — backfill_transcripts is what skips already-ok rows.
+    allow_whisper=False stops after captions (tiers 1-2) — for callers on a
+    user-facing request that can't afford Whisper's download+transcribe
+    latency (see app/explain.py)."""
     now = datetime.now(UTC)
 
     captions = await fetch_captions(video_id)
@@ -138,7 +143,7 @@ async def ensure_transcript(db: AsyncSession, video_id: str) -> Transcript:
             "video_id": video_id, "status": "ok", "source": source,
             "language": language, "text": text, "error": None, "fetched_at": now,
         }
-    elif settings.openai_api_key:
+    elif settings.openai_api_key and allow_whisper:
         try:
             whisper_result = await transcribe_with_whisper(video_id)
             whisper_error = None
@@ -161,10 +166,14 @@ async def ensure_transcript(db: AsyncSession, video_id: str) -> Transcript:
                 "fetched_at": now,
             }
     else:
+        if not allow_whisper:
+            reason = "no YouTube captions available; Whisper skipped for this request"
+        else:
+            reason = "no YouTube captions available; OPENAI_API_KEY unset"
         values = {
             "video_id": video_id, "status": "unavailable", "source": None,
             "language": None, "text": None,
-            "error": "no YouTube captions available; OPENAI_API_KEY unset",
+            "error": reason,
             "fetched_at": now,
         }
 

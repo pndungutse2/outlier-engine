@@ -235,3 +235,24 @@ class Transcript(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class Explanation(Base):
+    """One row per video's "why is this breaking out" explanation — generated
+    lazily, the first time a signed-in user clicks "Why?" on a video with a
+    ready transcript, and cached forever after (shared across every viewer,
+    not per-user). status="pending" means the transcript wasn't ready yet at
+    generation time (nothing to explain from); status="failed" means the
+    transcript was ready but the LLM call itself errored."""
+
+    __tablename__ = "explanations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20))  # "ok" | "pending" | "failed"
+    model: Mapped[str | None] = mapped_column(String(50))
+    text: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -223,6 +223,13 @@
   .gate-dismiss { margin-top: 14px; background: transparent; border: 0; color: var(--muted);
     font-size: 12px; cursor: pointer; text-decoration: underline; }
 
+  .explain-modal-inner { max-width: 420px; text-align: left; }
+  .explain-modal-inner h2 { text-align: center; }
+  .explain-video-title { text-align: center; font-style: italic; }
+  .explain-body { font-size: 13.5px; color: var(--text-primary); line-height: 1.6;
+    margin-bottom: 4px; min-height: 20px; }
+  .explain-body.pending { color: var(--text-secondary); font-style: italic; }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -231,10 +238,6 @@
   .hero-why-btn { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: #fff;
     background: var(--series-1); border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
   .hero-why-btn:hover { filter: brightness(1.08); }
-
-  .toast-msg { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 300;
-    background: var(--text-primary); color: var(--page); padding: 11px 18px; border-radius: 10px;
-    font-size: 13px; box-shadow: var(--shadow-lift); max-width: 320px; text-align: center; }
 
   /* ---------- mobile ---------- */
   @media (max-width: 640px) {
@@ -423,7 +426,14 @@
   </div>
 </div>
 
-<div class="toast-msg" id="toast" hidden></div>
+<div class="gate-overlay" id="explain-modal" hidden>
+  <div class="gate-modal explain-modal-inner">
+    <h2>Why is this breaking out?</h2>
+    <p class="explain-video-title" id="explain-video-title"></p>
+    <div class="explain-body" id="explain-body"></div>
+    <button type="button" class="gate-dismiss" id="explain-close">Close</button>
+  </div>
+</div>
 
 <script>
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -626,16 +636,29 @@ function renderKpis(values, flash) {
 }
 
 // ---------- "why is this breaking out" demand signal ----------
-let toastTimer = null;
-function showToast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+function showExplainModal(title, status, text) {
+  document.getElementById("explain-video-title").textContent = title;
+  const body = document.getElementById("explain-body");
+  body.classList.remove("pending");
+  if (status === "ok" && text) {
+    body.textContent = text;
+  } else {
+    body.classList.add("pending");
+    body.textContent = status === "failed"
+      ? "Something went wrong generating this one — try again in a bit."
+      : "Still gathering data on this video — check back in a bit.";
+  }
+  document.getElementById("explain-modal").hidden = false;
+}
+function hideExplainModal() {
+  document.getElementById("explain-modal").hidden = true;
 }
 
-async function askWhy(videoId, title) {
+async function askWhy(videoId, title, btn) {
+  // The first click on a video pays for real transcript/LLM work (a few
+  // seconds); every click after is a cache read — see app/explain.py.
+  const originalText = btn ? btn.textContent : null;
+  if (btn) { btn.disabled = true; btn.textContent = "…"; }
   let data;
   try {
     const r = await fetch("/explain-interest", {
@@ -646,9 +669,11 @@ async function askWhy(videoId, title) {
     data = await r.json();
   } catch {
     data = { logged_in: false };
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = originalText; }
   }
   if (data.logged_in) {
-    showToast("Got it — we'll let you know when we can explain why this is breaking out.");
+    showExplainModal(title, data.status, data.explanation);
   } else {
     showGate({ videoTitle: title });
   }
@@ -659,7 +684,7 @@ function whyButton(videoId, title) {
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    askWhy(videoId, title);
+    askWhy(videoId, title, btn);
   });
   return btn;
 }
@@ -686,7 +711,7 @@ function renderHero(scores) {
     el("div", { class: "hero-value", text: top.score.toFixed(2) + "×" }),
   ]);
   const whyBtn = el("button", { type: "button", class: "hero-why-btn", text: "Why is this breaking out?" });
-  whyBtn.addEventListener("click", () => askWhy(top.video_id, top.title));
+  whyBtn.addEventListener("click", () => askWhy(top.video_id, top.title, whyBtn));
   const right = el("div", { class: "hero-right" }, [
     el("a", { class: "hero-title", href: top.url, target: "_blank", rel: "noopener", text: top.title }),
     el("div", { class: "hero-meta", text: `${top.channel} · ${comma(top.view_count)} views · ${top.age_days}d old · ${top.is_short ? "Short" : "Long-form"}` }),
@@ -1209,6 +1234,8 @@ document.getElementById("gate-dismiss").addEventListener("click", () => {
   hideGate();
   scheduleGate(GATE_REPROMPT_MS);
 });
+
+document.getElementById("explain-close").addEventListener("click", hideExplainModal);
 
 document.getElementById("gate-form").addEventListener("submit", async (e) => {
   e.preventDefault();

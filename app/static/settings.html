@@ -270,6 +270,14 @@
     </div>
 
     <div class="card">
+      <h2>Explanations</h2>
+      <p class="note">The LLM "why is this breaking out" explainer — generated lazily, the first time a
+        signed-in user clicks "Why?" on a video with a ready transcript, then cached for every future click on
+        that video. No batch job here; this is read-only visibility into what's accumulated from real clicks.</p>
+      <div id="explanation-stats" class="sub"></div>
+    </div>
+
+    <div class="card">
       <h2>Explainer interest</h2>
       <p class="note">The outlier explainer ("why is this breaking out") isn't built yet — this is demand
         signal from the "Why?" buttons on the dashboard, most-clicked video first.</p>
@@ -515,6 +523,15 @@ async function loadTranscriptStats() {
   if (bySource) box.appendChild(el("div", { text: bySource }));
 }
 
+async function loadExplanationStats() {
+  const data = await api("/admin/explanations");
+  const box = document.getElementById("explanation-stats");
+  box.innerHTML = "";
+  box.appendChild(el("div", {
+    text: `${data.generated} generated · ${data.pending} pending · ${data.failed} failed`,
+  }));
+}
+
 async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
@@ -527,6 +544,7 @@ async function loadAll() {
     await loadSubscribers();
     await loadExplainerInterest();
     await loadTranscriptStats();
+    await loadExplanationStats();
     status.hidden = true; content.hidden = false;
   } catch (e) {
     status.className = "err";

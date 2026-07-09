@@ -19,7 +19,15 @@ from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import channel_values
-from app.models import AppSettings, Channel, ExplainerInterest, Niche, Transcript, Video
+from app.models import (
+    AppSettings,
+    Channel,
+    ExplainerInterest,
+    Explanation,
+    Niche,
+    Transcript,
+    Video,
+)
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
@@ -283,3 +291,17 @@ async def run_transcripts(db: AsyncSession = Depends(get_db)):
     /settings can run a batch without a separate Basic Auth prompt."""
     cfg = await get_app_settings(db)
     return await backfill_transcripts(db, cfg)
+
+
+@router.get("/explanations")
+async def explanation_stats(db: AsyncSession = Depends(get_db)):
+    """Progress on the LLM explainer: generated lazily on demand (see
+    app/explain.py), so unlike transcripts there's no batch job to trigger
+    here — this is read-only visibility into what's accumulated so far."""
+    status_stmt = select(Explanation.status, func.count()).group_by(Explanation.status)
+    by_status = dict((await db.execute(status_stmt)).all())
+    return {
+        "generated": by_status.get("ok", 0),
+        "pending": by_status.get("pending", 0),
+        "failed": by_status.get("failed", 0),
+    }

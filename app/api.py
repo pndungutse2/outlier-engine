@@ -26,7 +26,15 @@ from app.auth import (
 )
 from app.config import settings
 from app.db import get_db
-from app.models import Channel, ChannelBaseline, ExplainerInterest, OutlierScore, StatSnapshot, Video
+from app.explain import explain_video
+from app.models import (
+    Channel,
+    ChannelBaseline,
+    ExplainerInterest,
+    OutlierScore,
+    StatSnapshot,
+    Video,
+)
 from app.notify import notify_new_subscriber, send_login_link
 from app.scoring import OUTLIER_THRESHOLD
 from app.subscribers import InvalidEmail
@@ -163,19 +171,25 @@ async def explain_interest(
     session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
     db: AsyncSession = Depends(get_db),
 ):
-    """A "Why is this breaking out?" click — the explainer feature doesn't
-    exist yet, so this just records demand (which videos, by whom if signed
-    in) and tells the caller whether to prompt sign-in or just acknowledge.
-    video_id is foreign-keyed to videos — a client sending a bogus id fails
-    the insert, which we swallow (this is a non-critical signal, not worth
-    a hard error over) rather than validating with an extra round-trip first."""
+    """A "Why is this breaking out?" click. Always records demand (which
+    videos, by whom if signed in) — video_id is foreign-keyed to videos, a
+    client sending a bogus id fails the insert, which we swallow (this is a
+    non-critical signal, not worth a hard error over) rather than validating
+    with an extra round-trip first. Only signed-in clicks trigger the actual
+    LLM explanation (see app/explain.py) — no cost spent on anonymous clicks,
+    which get the sign-in gate instead of an answer either way."""
     sub = await get_current_subscriber(db, session)
     db.add(ExplainerInterest(video_id=body.video_id, subscriber_id=sub.id if sub else None))
     try:
         await db.commit()
     except SQLAlchemyError:
         await db.rollback()
-    return {"logged_in": sub is not None}
+
+    if sub is None:
+        return {"logged_in": False}
+
+    result = await explain_video(db, body.video_id)
+    return {"logged_in": True, "status": result["status"], "explanation": result["text"]}
 
 
 @router.get("/outliers")
