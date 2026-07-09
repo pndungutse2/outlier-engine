@@ -23,6 +23,7 @@ from app.db import SessionLocal
 from app.discovery import discover_channels
 from app.ingest import refresh_all
 from app.models import AppSettings, Niche
+from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
 logger = logging.getLogger("uvicorn.error")
@@ -78,6 +79,12 @@ async def heartbeat() -> None:
             finally:
                 await yt.close()
             cfg.last_discovery_at = now
+            await db.commit()
+
+        if cfg.transcription_enabled:
+            logger.info("Heartbeat: transcription due")
+            await backfill_transcripts(db, cfg)
+            cfg.last_transcription_at = now
             await db.commit()
 
 

@@ -19,9 +19,10 @@ from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import channel_values
-from app.models import AppSettings, Channel, ExplainerInterest, Niche, Video
+from app.models import AppSettings, Channel, ExplainerInterest, Niche, Transcript, Video
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
+from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -62,6 +63,8 @@ class SettingsIn(BaseModel):
     discovery_min_videos: int | None = Field(default=None, ge=0)
     discovery_max_new_per_niche: int | None = Field(default=None, ge=0, le=50)
     discovery_queries_per_niche: int | None = Field(default=None, ge=0, le=10)
+    transcription_enabled: bool | None = None
+    transcription_max_per_run: int | None = Field(default=None, ge=0, le=50)
 
 
 @router.get("/settings")
@@ -248,3 +251,35 @@ async def explainer_interest(limit: int = 20, db: AsyncSession = Depends(get_db)
             for video_id, title, channel, total, signed_in in rows
         ]
     }
+
+
+@router.get("/transcripts")
+async def transcript_stats(db: AsyncSession = Depends(get_db)):
+    """Progress on the transcript-collection pipeline: how many videos have a
+    transcript (split by which tier of the cascade found it), how many are
+    still pending, how many failed outright."""
+    status_stmt = select(Transcript.status, func.count()).group_by(Transcript.status)
+    by_status = dict((await db.execute(status_stmt)).all())
+    by_source = dict(
+        (
+            await db.execute(
+                select(Transcript.source, func.count())
+                .where(Transcript.status == "ok")
+                .group_by(Transcript.source)
+            )
+        ).all()
+    )
+    return {
+        "collected": by_status.get("ok", 0),
+        "unavailable": by_status.get("unavailable", 0),
+        "failed": by_status.get("failed", 0),
+        "by_source": by_source,
+    }
+
+
+@router.post("/transcripts/run")
+async def run_transcripts(db: AsyncSession = Depends(get_db)):
+    """Manual trigger — same as POST /jobs/transcribe, exposed here so
+    /settings can run a batch without a separate Basic Auth prompt."""
+    cfg = await get_app_settings(db)
+    return await backfill_transcripts(db, cfg)

@@ -10,7 +10,17 @@ Design principles:
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -126,8 +136,11 @@ class AppSettings(Base):
     discovery_min_videos: Mapped[int] = mapped_column(Integer, default=10)
     discovery_max_new_per_niche: Mapped[int] = mapped_column(Integer, default=5)
     discovery_queries_per_niche: Mapped[int] = mapped_column(Integer, default=2)
+    transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    transcription_max_per_run: Mapped[int] = mapped_column(Integer, default=5)
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_transcription_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -197,6 +210,28 @@ class ExplainerInterest(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), index=True)
     subscriber_id: Mapped[int | None] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Transcript(Base):
+    """One row per video we've attempted to transcribe — data layer for the
+    future "why is this breaking out" explainer. status="unavailable"/"failed"
+    (not just skipping the row) means a retry pass won't hammer the same dead
+    video every run. source records which tier of the cascade succeeded."""
+
+    __tablename__ = "transcripts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20))  # "ok" | "unavailable" | "failed"
+    source: Mapped[str | None] = mapped_column(String(30))
+    # "youtube_captions" | "youtube_captions_translated" | "whisper"
+    language: Mapped[str | None] = mapped_column(String(10))
+    text: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(String(255))
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

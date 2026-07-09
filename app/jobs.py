@@ -17,6 +17,7 @@ from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import refresh_all, seed_channels
 from app.models import AppSettings, Niche
+from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
 router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(require_admin)])
@@ -68,3 +69,18 @@ async def run_discover(db: AsyncSession = Depends(get_db)):
         return {"niches": reports, "quota_used": yt.quota_used}
     finally:
         await yt.close()
+
+
+@router.post("/transcribe")
+async def run_transcribe(db: AsyncSession = Depends(get_db)):
+    """Run the transcript-collection cascade for outlier/interest-flagged
+    videos without a transcript yet. Manual equivalent of what the scheduler
+    does automatically when app_settings.transcription_enabled is on — see
+    /settings. No YouTube quota; may call OpenAI if OPENAI_API_KEY is set."""
+    cfg = (await db.execute(select(AppSettings).where(AppSettings.id == 1))).scalar_one_or_none()
+    if cfg is None:
+        cfg = AppSettings(id=1)
+        db.add(cfg)
+        await db.commit()
+        await db.refresh(cfg)
+    return await backfill_transcripts(db, cfg)

@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     # Milestone 1: YouTube ingestion.
     youtube_api_key: str = ""  # YouTube Data API v3 key (Google Cloud Console)
 
+    # Transcript pipeline tier 3 fallback (app/transcribe.py). Empty = Whisper
+    # disabled; the captions-only tiers (1-2) still work without this.
+    openai_api_key: str = ""
+
     # Operator access: HTTP Basic Auth guarding /jobs/*, /admin/*, and the
     # /settings page itself. Empty password = admin access always refused.
     admin_username: str = "admin"

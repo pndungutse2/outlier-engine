@@ -242,6 +242,34 @@
     </div>
 
     <div class="card">
+      <h2>Transcripts</h2>
+      <p class="note">Data layer for the future outlier explainer — collects a transcript for outlier/interest-flagged
+        videos via YouTube's own captions first, falling back to Whisper only when no captions exist. Starts off;
+        flip on once you're comfortable with the collected counts below.</p>
+
+      <div class="toggle-row">
+        <input type="checkbox" id="s-transcription_enabled" />
+        <label for="s-transcription_enabled">Transcription enabled</label>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="s-transcription_max_per_run">Max videos / run (cost cap)</label>
+          <input type="number" id="s-transcription_max_per_run" min="0" max="50" />
+        </div>
+        <div class="field">
+          <label>Last run</label>
+          <div class="sub" id="s-last_transcription_at">—</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="save-transcription-settings" class="primary">Save</button>
+        <button id="run-transcribe">Run transcription now</button>
+      </div>
+      <div class="toast" id="transcripts-toast"></div>
+      <div id="transcript-stats" class="sub" style="margin:14px 0 0"></div>
+    </div>
+
+    <div class="card">
       <h2>Explainer interest</h2>
       <p class="note">The outlier explainer ("why is this breaking out") isn't built yet — this is demand
         signal from the "Why?" buttons on the dashboard, most-clicked video first.</p>
@@ -301,6 +329,9 @@ function fillSettingsForm(s) {
   document.getElementById("s-discovery_min_videos").value = s.discovery_min_videos;
   document.getElementById("s-discovery_max_new_per_niche").value = s.discovery_max_new_per_niche;
   document.getElementById("s-discovery_queries_per_niche").value = s.discovery_queries_per_niche;
+  document.getElementById("s-transcription_enabled").checked = s.transcription_enabled;
+  document.getElementById("s-transcription_max_per_run").value = s.transcription_max_per_run;
+  document.getElementById("s-last_transcription_at").textContent = fmtDate(s.last_transcription_at);
 }
 
 function readSettingsForm() {
@@ -313,6 +344,8 @@ function readSettingsForm() {
     discovery_min_videos: Number(document.getElementById("s-discovery_min_videos").value),
     discovery_max_new_per_niche: Number(document.getElementById("s-discovery_max_new_per_niche").value),
     discovery_queries_per_niche: Number(document.getElementById("s-discovery_queries_per_niche").value),
+    transcription_enabled: document.getElementById("s-transcription_enabled").checked,
+    transcription_max_per_run: Number(document.getElementById("s-transcription_max_per_run").value),
   };
 }
 
@@ -471,6 +504,17 @@ async function loadExplainerInterest() {
   });
 }
 
+async function loadTranscriptStats() {
+  const data = await api("/admin/transcripts");
+  const box = document.getElementById("transcript-stats");
+  const bySource = Object.entries(data.by_source).map(([s, c]) => `${s}: ${c}`).join(" · ");
+  box.innerHTML = "";
+  box.appendChild(el("div", {
+    text: `${data.collected} collected · ${data.unavailable} unavailable · ${data.failed} failed`,
+  }));
+  if (bySource) box.appendChild(el("div", { text: bySource }));
+}
+
 async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
@@ -482,6 +526,7 @@ async function loadAll() {
     await loadNiches();
     await loadSubscribers();
     await loadExplainerInterest();
+    await loadTranscriptStats();
     status.hidden = true; content.hidden = false;
   } catch (e) {
     status.className = "err";
@@ -514,6 +559,25 @@ document.getElementById("run-discover-all").addEventListener("click", async (e) 
     toast("settings-toast", `Discovery: +${added} channels across ${r.niches.length} niche(s), ${r.quota_used} quota units.`, true);
     await loadNiches();
   } catch (e2) { toast("settings-toast", `Discovery failed: ${e2.message}`, false); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+});
+
+document.getElementById("save-transcription-settings").addEventListener("click", async () => {
+  try {
+    STATE.settings = await api("/admin/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
+    fillSettingsForm(STATE.settings);
+    toast("transcripts-toast", "Settings saved.", true);
+  } catch (e) { toast("transcripts-toast", `Save failed: ${e.message}`, false); }
+});
+
+document.getElementById("run-transcribe").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; const orig = btn.textContent; btn.textContent = "Running…";
+  try {
+    const r = await api("/admin/transcripts/run", { method: "POST" });
+    toast("transcripts-toast",
+      `${r.candidates} candidate(s): ${JSON.stringify(r.by_status)}.`, true);
+    await loadTranscriptStats();
+  } catch (e2) { toast("transcripts-toast", `Run failed: ${e2.message}`, false); }
   finally { btn.disabled = false; btn.textContent = orig; }
 });
 
