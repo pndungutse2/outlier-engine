@@ -85,6 +85,12 @@
   #niche-select { font-size: 13px; font-weight: 600; color: var(--text-primary);
     background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
     padding: 8px 12px; box-shadow: var(--shadow); cursor: pointer; }
+  .filter-locked { display: inline-flex; align-items: center; gap: 6px; }
+  .filter-locked select { font-size: 13px; font-weight: 600; color: var(--text-primary);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 12px; box-shadow: var(--shadow); cursor: pointer; }
+  .filter-locked .pill { color: var(--series-1); border-color: var(--series-1);
+    background: color-mix(in srgb, var(--series-1) 12%, transparent); }
 
   /* ---------- niche strip ---------- */
   .niche-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -229,6 +235,8 @@
   .explain-body { font-size: 13.5px; color: var(--text-primary); line-height: 1.6;
     margin-bottom: 4px; min-height: 20px; }
   .explain-body.pending { color: var(--text-secondary); font-style: italic; }
+  .upgrade-benefits { margin: 0 0 16px; padding-left: 20px; font-size: 13.5px;
+    color: var(--text-primary); line-height: 1.7; }
 
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
@@ -355,6 +363,26 @@
         <button data-format="long" role="tab">Long-form</button>
         <button data-format="short" role="tab">Shorts</button>
       </div>
+      <div class="filter-locked" id="age-filter-wrap">
+        <select id="age-select" aria-label="Video age">
+          <option value="any">Any time</option>
+          <option value="1">Last 24 hours</option>
+          <option value="3">Last 3 days</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        <span class="pill" id="age-lock-badge">Paid</span>
+      </div>
+      <div class="filter-locked" id="views-filter-wrap">
+        <select id="views-select" aria-label="View count">
+          <option value="any">Any views</option>
+          <option value="under10k">Under 10K</option>
+          <option value="10k-100k">10K–100K</option>
+          <option value="100k-1m">100K–1M</option>
+          <option value="1m+">1M+</option>
+        </select>
+        <span class="pill" id="views-lock-badge">Paid</span>
+      </div>
       <div class="method-note" id="method-note"></div>
     </div>
 
@@ -433,6 +461,19 @@
     <div class="explain-body" id="explain-body"></div>
     <button type="button" class="hero-why-btn" id="explain-upgrade" hidden>Upgrade — $9/mo for unlimited</button>
     <button type="button" class="gate-dismiss" id="explain-close">Close</button>
+  </div>
+</div>
+
+<div class="gate-overlay" id="upgrade-modal" hidden>
+  <div class="gate-modal explain-modal-inner">
+    <h2>Upgrade for full access</h2>
+    <ul class="upgrade-benefits">
+      <li>Unlimited "why is this breaking out?" explanations</li>
+      <li>Filter the dashboard by video age</li>
+      <li>Filter the dashboard by view count</li>
+    </ul>
+    <button type="button" class="hero-why-btn" id="upgrade-modal-cta">Upgrade — $9/mo</button>
+    <button type="button" class="gate-dismiss" id="upgrade-modal-close">Close</button>
   </div>
 </div>
 
@@ -647,7 +688,7 @@ function showExplainModal(title, status, text) {
     body.textContent = text;
   } else if (status === "paywalled") {
     body.classList.add("pending");
-    body.textContent = "You've used your 3 free explanations. Upgrade for unlimited access.";
+    body.textContent = "You've used your 3 free explanations. Upgrade for unlimited access, plus filtering by video age and view count.";
     upgradeBtn.hidden = false;
   } else {
     body.classList.add("pending");
@@ -659,6 +700,13 @@ function showExplainModal(title, status, text) {
 }
 function hideExplainModal() {
   document.getElementById("explain-modal").hidden = true;
+}
+
+function showUpgradeModal() {
+  document.getElementById("upgrade-modal").hidden = false;
+}
+function hideUpgradeModal() {
+  document.getElementById("upgrade-modal").hidden = true;
 }
 
 async function askWhy(videoId, title, btn) {
@@ -928,12 +976,45 @@ const STATE = {
   autoRefresh: true, lastLoadedAt: null, prevKpiValues: null,
   currentScores: [], currentChannels: [], currentMetric: "views",
   currentScoredCount: {}, currentTopScore: {}, channelById: {},
+  // Paid-tier state: age/views are UI-gated filters (see VIEWS_BUCKETS
+  // below) — plan/loggedIn come from /auth/me via checkAuth().
+  plan: null, loggedIn: false, age: "any", views: "any",
+};
+
+const VIEWS_BUCKETS = {
+  under10k: v => v < 10000,
+  "10k-100k": v => v >= 10000 && v < 100000,
+  "100k-1m": v => v >= 100000 && v < 1000000,
+  "1m+": v => v >= 1000000,
 };
 
 const METHOD_NOTES = {
   velocity_v1: "Scoring views/day ÷ the channel's typical views/day — age-normalized, so a young breakout can flag before it piles up absolute views.",
   median_ratio_v1: "Scoring raw views ÷ the channel's typical views. Young uploads sit low until views accumulate.",
 };
+
+function matchesFilters(x) {
+  if (STATE.format !== "all" && !((STATE.format === "long" && !x.is_short) || (STATE.format === "short" && x.is_short))) {
+    return false;
+  }
+  // Age/views only actually filter for paid subscribers — see the select
+  // change handlers, which revert STATE.age/views to "any" for anyone
+  // else. This guard is a second line of defense against a stale filter
+  // surviving a downgrade mid-session.
+  if (STATE.plan === "paid") {
+    if (STATE.age !== "any" && x.age_days > Number(STATE.age)) return false;
+    if (STATE.views !== "any" && !VIEWS_BUCKETS[STATE.views](x.view_count ?? 0)) return false;
+  }
+  return true;
+}
+
+function syncFilterLockUI() {
+  const isPaid = STATE.plan === "paid";
+  document.getElementById("age-select").value = STATE.age;
+  document.getElementById("views-select").value = STATE.views;
+  document.getElementById("age-lock-badge").hidden = isPaid;
+  document.getElementById("views-lock-badge").hidden = isPaid;
+}
 
 function render(opts = {}) {
   const d = STATE.data, method = STATE.method, s = d.stats;
@@ -942,11 +1023,9 @@ function render(opts = {}) {
 
   const byMethod = d.scores.filter(x => x.method === method);
   byMethod.forEach(x => x.__threshold = s.threshold);
-  const scores = byMethod.filter(x =>
-    STATE.format === "all" || (STATE.format === "long" && !x.is_short) || (STATE.format === "short" && x.is_short));
+  const scores = byMethod.filter(matchesFilters);
 
-  renderNicheStrip(d, byMethod.filter(x =>
-    STATE.format === "all" || (STATE.format === "long" && !x.is_short) || (STATE.format === "short" && x.is_short)));
+  renderNicheStrip(d, byMethod.filter(matchesFilters));
 
   const scoredCount = {}, topScore = {};
   for (const x of scores) {
@@ -965,6 +1044,7 @@ function render(opts = {}) {
   document.getElementById("method-note").textContent = METHOD_NOTES[method] || "";
   document.querySelectorAll("#method-toggle button").forEach(b => b.classList.toggle("active", b.dataset.method === method));
   document.querySelectorAll("#format-toggle button").forEach(b => b.classList.toggle("active", b.dataset.format === STATE.format));
+  syncFilterLockUI();
 
   const sel = document.getElementById("niche-select");
   if (sel.dataset.built !== JSON.stringify(d.niches)) {
@@ -1089,6 +1169,24 @@ document.getElementById("niche-select").addEventListener("change", (e) => {
   STATE.niche = e.target.value;
   load();
 });
+document.getElementById("age-select").addEventListener("change", (e) => {
+  if (STATE.plan !== "paid") {
+    e.target.value = "any";
+    showUpgradeModal();
+    return;
+  }
+  STATE.age = e.target.value;
+  if (STATE.data) render();
+});
+document.getElementById("views-select").addEventListener("change", (e) => {
+  if (STATE.plan !== "paid") {
+    e.target.value = "any";
+    showUpgradeModal();
+    return;
+  }
+  STATE.views = e.target.value;
+  if (STATE.data) render();
+});
 document.getElementById("pause-toggle").addEventListener("click", () => {
   STATE.autoRefresh = !STATE.autoRefresh;
   updateLiveDot();
@@ -1172,6 +1270,9 @@ async function startBillingPortal() {
 }
 
 function renderAccountArea(data) {
+  STATE.loggedIn = !!data.logged_in;
+  STATE.plan = data.logged_in ? (data.plan || "free") : null;
+
   const box = document.getElementById("account-area");
   box.innerHTML = "";
   if (data.logged_in) {
@@ -1180,6 +1281,12 @@ function renderAccountArea(data) {
       const manage = el("button", { type: "button", class: "ghost", text: "Manage billing" });
       manage.addEventListener("click", startBillingPortal);
       box.appendChild(manage);
+    } else {
+      // Proactive upgrade entry point — visible before anyone ever hits
+      // the 3-free-explanation wall, not just once they're blocked.
+      const upgrade = el("button", { type: "button", class: "ghost", text: "Upgrade" });
+      upgrade.addEventListener("click", showUpgradeModal);
+      box.appendChild(upgrade);
     }
     const out = el("button", { type: "button", class: "ghost", text: "Log out" });
     out.addEventListener("click", async () => {
@@ -1188,10 +1295,14 @@ function renderAccountArea(data) {
     });
     box.appendChild(out);
   } else {
+    const upgrade = el("button", { type: "button", class: "ghost", text: "Upgrade" });
+    upgrade.addEventListener("click", showUpgradeModal);
+    box.appendChild(upgrade);
     const inBtn = el("button", { type: "button", class: "ghost", text: "Sign in" });
     inBtn.addEventListener("click", () => showGate());
     box.appendChild(inBtn);
   }
+  if (STATE.data) syncFilterLockUI();
 }
 
 let gatePollTimer = null;
@@ -1200,10 +1311,20 @@ const GATE_POLL_MS = 4000; // while the gate is open, notice a login from anothe
 const GATE_DEFAULT_TITLE = "Keep exploring — free";
 const GATE_DEFAULT_SUB = "Sign in with just your email, no password. We'll send a one-time link.";
 
+// Set while the gate is open specifically because someone clicked "Upgrade"
+// while signed out — once sign-in completes, we continue straight to
+// Checkout instead of just closing the gate (see the two "login detected"
+// sites below: the poll timer here, and checkAuth()).
+let gateUpgradeIntent = false;
+
 function showGate(opts = {}) {
   const h2 = document.querySelector("#gate-overlay h2");
   const p = document.querySelector("#gate-overlay p");
-  if (opts.videoTitle) {
+  gateUpgradeIntent = !!opts.upgradeIntent;
+  if (opts.upgradeIntent) {
+    h2.textContent = "Sign in to upgrade";
+    p.textContent = "Sign in with just your email, no password — then continue straight to checkout.";
+  } else if (opts.videoTitle) {
     h2.textContent = "Get notified";
     p.textContent = `Sign in and we'll let you know when we can explain why "${opts.videoTitle}" is breaking out — no password needed.`;
   } else {
@@ -1222,6 +1343,7 @@ function showGate(opts = {}) {
       clearInterval(gatePollTimer);
       renderAccountArea(data);
       hideGate();
+      if (gateUpgradeIntent) { gateUpgradeIntent = false; startCheckout(); }
     }
   }, GATE_POLL_MS);
 }
@@ -1245,7 +1367,9 @@ async function checkAuth() {
   renderAccountArea(data);
   if (data.logged_in) {
     nextGateAt = null;
+    const wasGateOpen = !document.getElementById("gate-overlay").hidden;
     hideGate();
+    if (wasGateOpen && gateUpgradeIntent) { gateUpgradeIntent = false; startCheckout(); }
   } else if (nextGateAt === null) {
     scheduleGate(GATE_DELAY_MS);
   }
@@ -1277,6 +1401,16 @@ document.getElementById("gate-dismiss").addEventListener("click", () => {
 
 document.getElementById("explain-close").addEventListener("click", hideExplainModal);
 document.getElementById("explain-upgrade").addEventListener("click", startCheckout);
+
+document.getElementById("upgrade-modal-close").addEventListener("click", hideUpgradeModal);
+document.getElementById("upgrade-modal-cta").addEventListener("click", () => {
+  hideUpgradeModal();
+  if (STATE.loggedIn) {
+    startCheckout();
+  } else {
+    showGate({ upgradeIntent: true });
+  }
+});
 
 document.getElementById("gate-form").addEventListener("submit", async (e) => {
   e.preventDefault();
