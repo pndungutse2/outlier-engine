@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_auth import require_admin
+from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import channel_values
@@ -161,25 +162,35 @@ async def add_channel(body: AddChannelIn, db: AsyncSession = Depends(get_db)):
 
 @router.get("/subscribers")
 async def read_subscribers(db: AsyncSession = Depends(get_db)):
-    """Active subscriber list + a per-niche breakdown, for the /settings page."""
+    """Active subscriber list + a per-niche breakdown + who's online right
+    now, for the /settings page. "Online" means their browser checked in
+    (via /auth/me, on the same ~30s cadence as the dashboard's own poll —
+    see get_current_subscriber) within ONLINE_THRESHOLD."""
     subs = await list_subscribers(db)
+    now = datetime.now(UTC)
     by_niche: dict[str, int] = {}
+    online_now = 0
+    subscriber_rows = []
     for s in subs:
         key = s.niche or "all"
         by_niche[key] = by_niche.get(key, 0) + 1
+        online = bool(s.last_seen_at and (now - s.last_seen_at) <= ONLINE_THRESHOLD)
+        online_now += int(online)
+        subscriber_rows.append({
+            "email": s.email,
+            "name": s.name,
+            "niche": s.niche,
+            "source": s.source,
+            "subscribed_at": s.subscribed_at.isoformat() if s.subscribed_at else None,
+            "last_seen_at": s.last_seen_at.isoformat() if s.last_seen_at else None,
+            "online": online,
+        })
     return {
         "total": len(subs),
+        "online_now": online_now,
+        "online_threshold_seconds": int(ONLINE_THRESHOLD.total_seconds()),
         "by_niche": by_niche,
-        "subscribers": [
-            {
-                "email": s.email,
-                "name": s.name,
-                "niche": s.niche,
-                "source": s.source,
-                "subscribed_at": s.subscribed_at.isoformat() if s.subscribed_at else None,
-            }
-            for s in subs
-        ],
+        "subscribers": subscriber_rows,
     }
 
 

@@ -951,7 +951,15 @@ function tickLiveText() {
 setInterval(tickLiveText, 1000);
 
 let pollTimer = null;
-function startPolling() { stopPolling(); pollTimer = setInterval(() => load({ background: true }), POLL_MS); }
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(() => {
+    load({ background: true });
+    // Piggyback a presence ping on the same cadence — this is what lets
+    // /admin's "online now" count be more than a snapshot from page load.
+    if (typeof checkAuth === "function") checkAuth();
+  }, POLL_MS);
+}
 function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 function updateLiveDot() {
   document.getElementById("live-dot").className = "live-dot " + (STATE.autoRefresh ? "live" : "paused");

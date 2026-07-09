@@ -1,6 +1,8 @@
 """Product read endpoints. Milestone 1 ships GET /outliers (demo #1) and a
 self-contained dashboard at GET /dashboard backed by GET /api/dashboard."""
 
+import asyncio
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -220,12 +222,41 @@ async def settings_page():
     return FileResponse(STATIC_DIR / "settings.html")
 
 
+# Every open dashboard tab polls this endpoint every 30s independently, and
+# it's ~8 sequential queries on one connection (see the load test that led
+# here) — a short in-process cache means a burst of concurrent pollers
+# shares one computed result instead of each re-querying Postgres. Single
+# uvicorn worker, so a plain dict is enough — no Redis needed at this scale.
+DASHBOARD_CACHE_TTL = 8.0  # seconds
+_dashboard_cache: dict[str | None, tuple[float, dict]] = {}
+_dashboard_cache_locks: dict[str | None, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
 @router.get("/api/dashboard")
 async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
-    """Everything the dashboard needs in one payload: headline counts, the latest
-    score per video (with age + views for the scatter/leaderboard), and the latest
-    baseline per channel/format. Pass ?niche= to scope everything to one tracked
-    niche; omit it to see all niches together."""
+    """Everything the dashboard needs in one payload — cached for
+    DASHBOARD_CACHE_TTL seconds per niche key. See _compute_dashboard_data
+    for what's actually in it."""
+    cached = _dashboard_cache.get(niche)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+
+    async with _dashboard_cache_locks[niche]:
+        # Another request may have refreshed it while we waited for the lock.
+        cached = _dashboard_cache.get(niche)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        payload = await _compute_dashboard_data(db, niche)
+        if len(_dashboard_cache) > 50:  # guard against unbounded growth from junk ?niche= values
+            _dashboard_cache.clear()
+        _dashboard_cache[niche] = (time.monotonic() + DASHBOARD_CACHE_TTL, payload)
+        return payload
+
+
+async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
+    """Headline counts, the latest score per video (with age + views for the
+    scatter/leaderboard), and the latest baseline per channel/format. Pass
+    niche to scope everything to one tracked niche; None sees all together."""
     now = datetime.now(UTC)
 
     niches_present = sorted(

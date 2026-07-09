@@ -203,6 +203,18 @@
     </div>
 
     <div class="card">
+      <div class="card-head">
+        <h2>Who's online</h2>
+        <span class="pill" id="online-pill">—</span>
+      </div>
+      <p class="note">A registered user counts as online if their browser checked in within the last
+        90 seconds — that happens automatically every ~30s while they have the dashboard open (same
+        cadence as its own auto-refresh), so this lags reality by at most that long.</p>
+      <div style="overflow-x:auto"><table id="online-table"></table></div>
+      <div class="sub" id="online-empty" hidden>Nobody's online right now.</div>
+    </div>
+
+    <div class="card">
       <h2>Newsletter subscribers</h2>
       <p class="note">Captured from the "Get the weekly outlier digest" banner on the dashboard. There's no
         email-sending wired up yet — export the list below and send manually (Mailchimp, ConvertKit, a plain BCC)
@@ -382,9 +394,48 @@ function renderNiches(niches) {
   niches.forEach(n => digestSel.appendChild(el("option", { value: n.slug, text: n.slug })));
 }
 
+function relTime(iso) {
+  if (!iso) return "never";
+  const sec = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (sec < 5) return "just now";
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  return `${Math.round(min / 60)}h ago`;
+}
+
+function renderOnline(data) {
+  const pill = document.getElementById("online-pill");
+  pill.textContent = `${data.online_now} online / ${data.total} registered`;
+  pill.className = "pill" + (data.online_now > 0 ? " active" : "");
+
+  const online = data.subscribers.filter(s => s.online);
+  const t = document.getElementById("online-table");
+  const empty = document.getElementById("online-empty");
+  t.innerHTML = "";
+  if (!online.length) {
+    t.hidden = true; empty.hidden = false;
+    return;
+  }
+  t.hidden = false; empty.hidden = true;
+  t.appendChild(el("thead", {}, el("tr", {}, [
+    el("th", { text: "User" }), el("th", { text: "Niche" }), el("th", { text: "Last check-in" }),
+  ])));
+  const body = el("tbody");
+  online.forEach(s => {
+    body.appendChild(el("tr", {}, [
+      el("td", { text: s.name || s.email }),
+      el("td", { text: s.niche || "all" }),
+      el("td", { text: relTime(s.last_seen_at) }),
+    ]));
+  });
+  t.appendChild(body);
+}
+
 async function loadSubscribers() {
   const data = await api("/admin/subscribers");
   STATE.subscribers = data;
+  renderOnline(data);
   const box = document.getElementById("subscriber-stats");
   const byNiche = Object.entries(data.by_niche).map(([n, c]) => `${n}: ${c}`).join(" · ");
   box.innerHTML = "";
@@ -505,6 +556,10 @@ document.getElementById("copy-digest").addEventListener("click", async () => {
     toast("settings-toast", "Clipboard access denied by the browser.", false);
   }
 });
+
+// Only the online-status card benefits from being live on an admin page
+// that's otherwise fine as a manual-reload — a light poll just for that.
+setInterval(() => { if (STATE.subscribers) loadSubscribers().catch(() => {}); }, 20000);
 
 loadAll();
 </script>

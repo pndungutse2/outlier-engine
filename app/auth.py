@@ -20,6 +20,10 @@ SESSION_COOKIE = "session"
 LOGIN_TOKEN_TTL = timedelta(minutes=15)
 SESSION_TTL = timedelta(days=30)
 REQUEST_COOLDOWN = timedelta(seconds=60)
+# The dashboard re-checks /auth/me every 30s while a tab is open (see the
+# poll cycle in dashboard.html) — 90s gives that a buffer before "online"
+# flips off, without calling someone online long after they've left.
+ONLINE_THRESHOLD = timedelta(seconds=90)
 
 
 def _hash(token: str) -> str:
@@ -82,6 +86,9 @@ async def verify_login_token(db: AsyncSession, token: str) -> str | None:
 
 
 async def get_current_subscriber(db: AsyncSession, session_cookie: str | None) -> Subscriber | None:
+    """Also stamps last_seen_at — this is the only place presence gets
+    updated, so "online now" in /admin is only as fresh as the last time
+    the caller's browser checked its own session (see dashboard.html's poll)."""
     if not session_cookie:
         return None
     row = (
@@ -89,7 +96,11 @@ async def get_current_subscriber(db: AsyncSession, session_cookie: str | None) -
     ).scalar_one_or_none()
     if not row or row.expires_at < datetime.now(UTC):
         return None
-    return await db.get(Subscriber, row.subscriber_id)
+    sub = await db.get(Subscriber, row.subscriber_id)
+    if sub:
+        sub.last_seen_at = datetime.now(UTC)
+        await db.commit()
+    return sub
 
 
 async def destroy_session(db: AsyncSession, session_cookie: str | None) -> None:

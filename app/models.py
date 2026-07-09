@@ -151,6 +151,7 @@ class Subscriber(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LoginToken(Base):
