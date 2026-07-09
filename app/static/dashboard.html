@@ -29,6 +29,10 @@
     }
   }
   * { box-sizing: border-box; }
+  /* The hidden attribute must win over any class's own `display:` rule —
+     several elements here (signup-banner, niche-strip, gate-overlay) set
+     display:flex on the same selector JS toggles [hidden] on. */
+  [hidden] { display: none !important; }
   html, body { margin: 0; background: var(--page); color: var(--text-primary);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
   .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 72px; }
@@ -970,28 +974,57 @@ function renderAccountArea(data) {
   }
 }
 
+let gatePollTimer = null;
+const GATE_POLL_MS = 4000; // while the gate is open, notice a login from another tab quickly
+
 function showGate() {
   document.getElementById("gate-overlay").hidden = false;
   document.getElementById("content").classList.add("gated");
+  // The real sign-in click usually happens in a different tab (email client
+  // opens links in a new one) — poll so THIS tab notices without a manual
+  // refresh, instead of leaving a stale "check your email" gate on screen.
+  clearInterval(gatePollTimer);
+  gatePollTimer = setInterval(async () => {
+    const data = await fetchAuthState();
+    if (data.logged_in) {
+      clearInterval(gatePollTimer);
+      renderAccountArea(data);
+      hideGate();
+    }
+  }, GATE_POLL_MS);
 }
 function hideGate() {
   document.getElementById("gate-overlay").hidden = true;
   document.getElementById("content").classList.remove("gated");
+  clearInterval(gatePollTimer);
+}
+
+async function fetchAuthState() {
+  try {
+    const r = await fetch("/auth/me");
+    return await r.json();
+  } catch {
+    return { logged_in: false };
+  }
 }
 
 async function checkAuth() {
   clearTimeout(gateTimer);
-  try {
-    const r = await fetch("/auth/me");
-    const data = await r.json();
-    renderAccountArea(data);
-    if (!data.logged_in && !sessionStorage.getItem(GATE_DISMISS_KEY)) {
-      gateTimer = setTimeout(showGate, GATE_DELAY_MS);
-    }
-  } catch {
-    renderAccountArea({ logged_in: false });
+  const data = await fetchAuthState();
+  renderAccountArea(data);
+  if (data.logged_in) {
+    hideGate();
+  } else if (!sessionStorage.getItem(GATE_DISMISS_KEY)) {
+    gateTimer = setTimeout(showGate, GATE_DELAY_MS);
   }
 }
+
+// Catch the "logged in on another tab, switched back to this one" case even
+// before the gate has ever shown (e.g. they hit "Sign in" long before the
+// 3-minute timer would have fired).
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkAuth();
+});
 
 document.getElementById("gate-dismiss").addEventListener("click", () => {
   sessionStorage.setItem(GATE_DISMISS_KEY, "1");
