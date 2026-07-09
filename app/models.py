@@ -134,9 +134,10 @@ class AppSettings(Base):
 
 
 class Subscriber(Base):
-    """Newsletter lead capture — email + light preferences, no password.
-    Free now; the plan is a login (email+password or magic link) gets added
-    only once there's a paywalled feature that actually needs one."""
+    """Newsletter lead capture — also the user record for magic-link login.
+    No password: LoginToken issues a one-time sign-in link, UserSession is
+    what a successful click turns into. Free for everyone now; a `plan`-style
+    field is the natural place to gate the future paywalled feature."""
 
     __tablename__ = "subscribers"
 
@@ -150,3 +151,35 @@ class Subscriber(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LoginToken(Base):
+    """A one-time, short-lived magic-link token. Stored raw (not hashed) —
+    unlike a session, it's dead within minutes and single-use, so the
+    exposure window on a DB read is small."""
+
+    __tablename__ = "login_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserSession(Base):
+    """A logged-in session. Only the sha256 of the cookie value is stored —
+    a DB read alone can't be replayed as a live session."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

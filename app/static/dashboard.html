@@ -198,6 +198,28 @@
   .signup-msg.bad { color: var(--critical); }
   .signup-close { background: transparent; border: 0; color: var(--muted); cursor: pointer;
     font-size: 16px; line-height: 1; padding: 4px; }
+
+  /* ---------- account area + preview gate ---------- */
+  #account-area { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  #account-area .who { color: var(--text-secondary); max-width: 160px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+
+  #content.gated { filter: blur(4px); pointer-events: none; user-select: none; }
+
+  .gate-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center;
+    justify-content: center; background: rgba(11,11,11,0.45); padding: 20px; }
+  .gate-modal { background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: var(--shadow-lift); padding: 26px 28px; max-width: 360px; width: 100%; text-align: center; }
+  .gate-modal h2 { font-size: 17px; margin: 0 0 6px; text-transform: none; letter-spacing: 0; color: var(--text-primary); }
+  .gate-modal p { font-size: 13px; color: var(--text-secondary); margin: 0 0 16px; line-height: 1.5; }
+  .gate-modal form { display: flex; flex-direction: column; gap: 10px; }
+  .gate-modal input[type="email"] { font-size: 14px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; text-align: center; }
+  .gate-msg { font-size: 12.5px; min-height: 16px; }
+  .gate-msg.ok { color: var(--good); }
+  .gate-msg.bad { color: var(--critical); }
+  .gate-dismiss { margin-top: 14px; background: transparent; border: 0; color: var(--muted);
+    font-size: 12px; cursor: pointer; text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -213,7 +235,7 @@
         <span id="live-text">—</span>
       </div>
       <button type="button" id="pause-toggle" class="ghost">Pause</button>
-      <a href="/settings"><button type="button" class="ghost">⚙ Settings</button></a>
+      <div id="account-area"></div>
       <button type="button" id="refresh">↻ Refresh</button>
     </div>
   </header>
@@ -303,6 +325,19 @@
   </div>
 </div>
 <div class="tooltip" id="tooltip" hidden></div>
+
+<div class="gate-overlay" id="gate-overlay" hidden>
+  <div class="gate-modal">
+    <h2>Keep exploring — free</h2>
+    <p>Sign in with just your email, no password. We'll send a one-time link.</p>
+    <form id="gate-form">
+      <input type="email" id="gate-email" placeholder="you@example.com" required />
+      <button type="submit" class="ghost">Send sign-in link</button>
+    </form>
+    <div class="gate-msg" id="gate-msg"></div>
+    <button type="button" class="gate-dismiss" id="gate-dismiss">Maybe later</button>
+  </div>
+</div>
 
 <script>
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -912,8 +947,82 @@ document.getElementById("signup-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- sign-in gate ----------
+const GATE_DELAY_MS = 3 * 60 * 1000; // free preview window before the soft gate appears
+const GATE_DISMISS_KEY = "gate_dismissed"; // sessionStorage — reappears on the next visit
+let gateTimer = null;
+
+function renderAccountArea(data) {
+  const box = document.getElementById("account-area");
+  box.innerHTML = "";
+  if (data.logged_in) {
+    box.appendChild(el("span", { class: "who", text: data.name || data.email }));
+    const out = el("button", { type: "button", class: "ghost", text: "Log out" });
+    out.addEventListener("click", async () => {
+      await fetch("/auth/logout", { method: "POST" });
+      location.reload();
+    });
+    box.appendChild(out);
+  } else {
+    const inBtn = el("button", { type: "button", class: "ghost", text: "Sign in" });
+    inBtn.addEventListener("click", showGate);
+    box.appendChild(inBtn);
+  }
+}
+
+function showGate() {
+  document.getElementById("gate-overlay").hidden = false;
+  document.getElementById("content").classList.add("gated");
+}
+function hideGate() {
+  document.getElementById("gate-overlay").hidden = true;
+  document.getElementById("content").classList.remove("gated");
+}
+
+async function checkAuth() {
+  clearTimeout(gateTimer);
+  try {
+    const r = await fetch("/auth/me");
+    const data = await r.json();
+    renderAccountArea(data);
+    if (!data.logged_in && !sessionStorage.getItem(GATE_DISMISS_KEY)) {
+      gateTimer = setTimeout(showGate, GATE_DELAY_MS);
+    }
+  } catch {
+    renderAccountArea({ logged_in: false });
+  }
+}
+
+document.getElementById("gate-dismiss").addEventListener("click", () => {
+  sessionStorage.setItem(GATE_DISMISS_KEY, "1");
+  hideGate();
+});
+
+document.getElementById("gate-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("gate-msg");
+  const email = document.getElementById("gate-email").value.trim();
+  msg.className = "gate-msg"; msg.textContent = "Sending…";
+  try {
+    const r = await fetch("/auth/request-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+    msg.className = "gate-msg ok";
+    msg.textContent = body.dev_link
+      ? `Dev mode (no SMTP configured) — link: ${body.dev_link}`
+      : "Check your email for a sign-in link.";
+  } catch (err) {
+    msg.className = "gate-msg bad"; msg.textContent = err.message;
+  }
+});
+
 updateLiveDot();
 load().then(startPolling);
+checkAuth();
 </script>
 </body>
 </html>

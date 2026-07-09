@@ -5,16 +5,26 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.admin_auth import require_admin
+from app.auth import (
+    SESSION_COOKIE,
+    SESSION_TTL,
+    create_login_token,
+    destroy_session,
+    get_current_subscriber,
+    verify_login_token,
+)
+from app.config import settings
 from app.db import get_db
 from app.models import Channel, ChannelBaseline, OutlierScore, StatSnapshot, Video
-from app.notify import notify_new_subscriber
+from app.notify import notify_new_subscriber, send_login_link
 from app.scoring import OUTLIER_THRESHOLD
 from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
@@ -64,6 +74,80 @@ async def unsubscribe_endpoint(token: str, db: AsyncSession = Depends(get_db)):
     )
     style = "font:15px system-ui;padding:40px;text-align:center"
     return f"<!doctype html><meta charset=utf-8><body style='{style}'>{msg}</body>"
+
+
+class LoginRequestIn(BaseModel):
+    email: str
+
+
+@router.post("/auth/request-link")
+async def request_login_link(
+    body: LoginRequestIn, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Free, passwordless sign-in — email a one-time link. Always responds
+    the same way regardless of whether the email is new, already has an
+    account, or just requested a link (no enumeration, no repeat-click spam;
+    see app/auth.py's cooldown)."""
+    try:
+        token = await create_login_token(db, body.email)
+    except InvalidEmail:
+        raise HTTPException(
+            status_code=422, detail="that doesn't look like a valid email"
+        ) from None
+
+    if token:
+        link = f"{str(request.base_url).rstrip('/')}/auth/verify?token={token}"
+        sent = await send_login_link(body.email, link)
+        if not sent and settings.app_env != "production":
+            # No SMTP configured locally — hand back the link so dev/testing
+            # doesn't require a real mailbox.
+            return {"ok": True, "dev_link": link}
+    return {"ok": True}
+
+
+@router.get("/auth/verify", response_class=HTMLResponse)
+async def verify_login(token: str, db: AsyncSession = Depends(get_db)):
+    session_token = await verify_login_token(db, token)
+    if not session_token:
+        style = "font:15px system-ui;padding:40px;text-align:center"
+        return (
+            f"<!doctype html><meta charset=utf-8><body style='{style}'>"
+            "This sign-in link is invalid or has expired. "
+            "<a href='/dashboard'>Back to the dashboard</a></body>"
+        )
+    resp = RedirectResponse(url="/dashboard", status_code=302)
+    resp.set_cookie(
+        SESSION_COOKIE,
+        session_token,
+        max_age=int(SESSION_TTL.total_seconds()),
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="lax",
+        path="/",
+    )
+    return resp
+
+
+@router.get("/auth/me")
+async def auth_me(
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if not sub:
+        return {"logged_in": False}
+    return {"logged_in": True, "email": sub.email, "name": sub.name}
+
+
+@router.post("/auth/logout")
+async def logout(
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    await destroy_session(db, session)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
 
 
 @router.get("/outliers")
@@ -128,9 +212,11 @@ async def dashboard_page():
     return FileResponse(STATIC_DIR / "dashboard.html")
 
 
-@router.get("/settings", include_in_schema=False)
+@router.get("/settings", include_in_schema=False, dependencies=[Depends(require_admin)])
 async def settings_page():
-    """Self-contained HTML admin UI (hits /admin/* client-side)."""
+    """Self-contained HTML admin UI (hits /admin/* client-side). Gated at
+    the page level, not just the API calls it makes — the browser's native
+    Basic Auth prompt fires before any of this HTML even loads."""
     return FileResponse(STATIC_DIR / "settings.html")
 
 

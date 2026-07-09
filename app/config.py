@@ -14,9 +14,13 @@ class Settings(BaseSettings):
     # Locally, docker-compose supplies it (see docker-compose.yml).
     database_url: str = "postgresql+asyncpg://outlier:outlier@localhost:5432/outlier"
 
-    # Milestone 1: YouTube ingestion + protected job triggers.
+    # Milestone 1: YouTube ingestion.
     youtube_api_key: str = ""  # YouTube Data API v3 key (Google Cloud Console)
-    job_token: str = ""  # shared secret guarding /jobs/* endpoints (X-Job-Token header)
+
+    # Operator access: HTTP Basic Auth guarding /jobs/*, /admin/*, and the
+    # /settings page itself. Empty password = admin access always refused.
+    admin_username: str = "admin"
+    admin_password: str = ""
 
     # Scheduler: periodic refresh + rescore. Off by default (local/CI); enable in prod.
     scheduler_enabled: bool = False

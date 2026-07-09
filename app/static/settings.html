@@ -31,11 +31,6 @@
   .note { font-size: 12.5px; color: var(--text-secondary); margin: 4px 0 14px; line-height: 1.5; }
   a { color: var(--accent); }
 
-  .token-box { display: flex; align-items: center; gap: 8px; }
-  .token-box input { width: 220px; }
-  .token-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-  .token-dot.ok { background: var(--good); }
-
   input[type="text"], input[type="number"], input[type="password"], select, textarea {
     font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
@@ -91,11 +86,6 @@
       <h1>Settings</h1>
       <div class="sub">Manage tracked niches and scheduler/discovery config — no redeploy needed.
         See <a href="/dashboard">/dashboard</a> for the data.</div>
-    </div>
-    <div class="token-box">
-      <span class="token-dot" id="token-dot"></span>
-      <input type="password" id="token-input" placeholder="X-Job-Token" />
-      <button id="token-save" class="small">Save token</button>
     </div>
   </header>
 
@@ -209,7 +199,7 @@
         until that's worth building.</p>
       <div id="subscriber-stats" class="sub" style="margin-bottom:12px"></div>
       <div class="actions">
-        <button id="export-csv" class="small" type="button">Export CSV</button>
+        <a href="/admin/subscribers.csv"><button class="small" type="button">Export CSV</button></a>
       </div>
       <div class="toast" id="subscribers-toast"></div>
     </div>
@@ -242,13 +232,13 @@ const el = (tag, attrs = {}, kids = []) => {
   return e;
 };
 
-function getToken() { return localStorage.getItem("job_token") || ""; }
-function setToken(t) { localStorage.setItem("job_token", t); }
-
 async function api(path, opts = {}) {
+  // Auth is HTTP Basic — the browser attaches cached credentials to every
+  // same-origin request automatically once /settings itself has prompted
+  // for them, so there's no token to manage here.
   const r = await fetch(path, {
     ...opts,
-    headers: { "Content-Type": "application/json", "X-Job-Token": getToken(), ...(opts.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
   });
   const text = await r.text();
   let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -401,15 +391,6 @@ async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
   content.hidden = true;
-  document.getElementById("token-dot").classList.remove("ok");
-
-  if (!getToken()) {
-    status.hidden = false; status.className = "";
-    status.textContent = "Enter your X-Job-Token above (same one used for /jobs/*) to load settings.";
-    document.getElementById("token-input").focus();
-    return;
-  }
-
   status.hidden = false; status.className = ""; status.textContent = "Loading…";
   try {
     STATE.settings = await api("/admin/settings");
@@ -417,18 +398,11 @@ async function loadAll() {
     await loadNiches();
     await loadSubscribers();
     status.hidden = true; content.hidden = false;
-    document.getElementById("token-dot").classList.add("ok");
   } catch (e) {
     status.className = "err";
-    status.textContent = "Failed to load: " + e.message + (e.message.includes("401") || /token/i.test(e.message) ? " — check your X-Job-Token above." : "");
+    status.textContent = "Failed to load: " + e.message;
   }
 }
-
-document.getElementById("token-input").value = getToken();
-document.getElementById("token-save").addEventListener("click", () => {
-  setToken(document.getElementById("token-input").value.trim());
-  loadAll();
-});
 
 document.getElementById("save-settings").addEventListener("click", async () => {
   try {
@@ -484,25 +458,6 @@ document.getElementById("add-channel").addEventListener("click", async () => {
     toast("channel-toast", `Added "${r.title}" to ${r.niche}.`, true);
     await loadNiches();
   } catch (e) { toast("channel-toast", `Add failed: ${e.message}`, false); }
-});
-
-document.getElementById("export-csv").addEventListener("click", async (e) => {
-  const btn = e.target;
-  btn.disabled = true;
-  try {
-    const r = await fetch("/admin/subscribers.csv", { headers: { "X-Job-Token": getToken() } });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "subscribers.csv";
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    toast("subscribers-toast", `Export failed: ${err.message}`, false);
-  } finally {
-    btn.disabled = false;
-  }
 });
 
 document.getElementById("load-digest").addEventListener("click", async () => {

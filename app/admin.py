@@ -1,6 +1,6 @@
 """Admin API backing /settings — manage tracked niches and runtime knobs
 (scheduler timing, discovery thresholds) from the browser instead of editing
-seeds.yaml/config.py and redeploying. Token-protected like /jobs/*.
+seeds.yaml/config.py and redeploying. HTTP Basic Auth like /jobs/*.
 """
 
 import csv
@@ -14,16 +14,16 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_auth import require_admin
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import channel_values
-from app.jobs import require_job_token
 from app.models import AppSettings, Channel, Niche
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.youtube import YouTubeClient
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_job_token)])
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 
 async def get_app_settings(db: AsyncSession) -> AppSettings:

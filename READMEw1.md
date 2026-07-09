@@ -68,7 +68,7 @@ Done early? Start Milestone 1 planning: get a [YouTube Data API key](https://con
 
 ## Week 1 checklist (Milestone 1)
 
-Prereq: YouTube Data API key from Google Cloud Console (enable "YouTube Data API v3", create API key). Set `YOUTUBE_API_KEY` and a random `JOB_TOKEN` in `.env` locally and in Railway variables.
+Prereq: YouTube Data API key from Google Cloud Console (enable "YouTube Data API v3", create API key). Set `YOUTUBE_API_KEY` and `ADMIN_USERNAME`/`ADMIN_PASSWORD` (HTTP Basic Auth, replaces the old `JOB_TOKEN`) in `.env` locally and in Railway variables.
 
 ### Day 1 — Schema lives
 - [ ] `docker compose up db` then `uv run alembic upgrade head` — five tables created
@@ -77,7 +77,7 @@ Prereq: YouTube Data API key from Google Cloud Console (enable "YouTube Data API
 ### Day 2 — Data flows in
 - [ ] Edit `seeds.yaml` if you want different channels/niche
 - [ ] `uv run python -m app.seed` — channels appear in local db
-- [ ] `curl -X POST localhost:8000/jobs/refresh -H "X-Job-Token: $JOB_TOKEN"` — videos + snapshots appear; note quota_used in the response
+- [ ] `curl -X POST localhost:8000/jobs/refresh -u "$ADMIN_USERNAME:$ADMIN_PASSWORD"` — videos + snapshots appear; note quota_used in the response
 
 ### Day 3 — It runs itself (YOUR build)
 - [ ] Add APScheduler: in `main.py` lifespan, schedule `refresh_all` every N hours

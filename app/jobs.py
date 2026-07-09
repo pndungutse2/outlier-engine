@@ -1,34 +1,28 @@
-"""Job endpoints — token-protected triggers for ingestion.
-
-Day 3 (yours): call POST /jobs/refresh from a scheduler. Simplest v1 is
-APScheduler in main.py's lifespan calling ingest.refresh_all directly;
-these endpoints then remain as manual triggers / ops levers.
+"""Job endpoints — operator-only triggers for ingestion (HTTP Basic Auth,
+see app/admin_auth.py). Simplest v1 is APScheduler in main.py's lifespan
+calling ingest.refresh_all directly; these endpoints are the manual
+triggers / ops levers on top of that.
 """
 
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_auth import require_admin
 from app.analyze import compute_baselines_and_score
-from app.config import settings
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import refresh_all, seed_channels
 from app.models import AppSettings, Niche
 from app.youtube import YouTubeClient
 
-router = APIRouter(prefix="/jobs", tags=["jobs"])
+router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(require_admin)])
 
 
-def require_job_token(x_job_token: str = Header(default="")):
-    if not settings.job_token or x_job_token != settings.job_token:
-        raise HTTPException(status_code=401, detail="invalid job token")
-
-
-@router.post("/seed", dependencies=[Depends(require_job_token)])
+@router.post("/seed")
 async def run_seed(db: AsyncSession = Depends(get_db)):
     cfg = yaml.safe_load(Path("seeds.yaml").read_text())
     yt = YouTubeClient()
@@ -41,7 +35,7 @@ async def run_seed(db: AsyncSession = Depends(get_db)):
         await yt.close()
 
 
-@router.post("/refresh", dependencies=[Depends(require_job_token)])
+@router.post("/refresh")
 async def run_refresh(db: AsyncSession = Depends(get_db)):
     yt = YouTubeClient()
     try:
@@ -50,13 +44,13 @@ async def run_refresh(db: AsyncSession = Depends(get_db)):
         await yt.close()
 
 
-@router.post("/score", dependencies=[Depends(require_job_token)])
+@router.post("/score")
 async def run_score(db: AsyncSession = Depends(get_db)):
     """Recompute baselines and rescore recent videos. No YouTube quota — DB only."""
     return await compute_baselines_and_score(db)
 
 
-@router.post("/discover", dependencies=[Depends(require_job_token)])
+@router.post("/discover")
 async def run_discover(db: AsyncSession = Depends(get_db)):
     """Run keyword-search channel discovery for every active niche. Manual
     equivalent of what the scheduler does automatically when
