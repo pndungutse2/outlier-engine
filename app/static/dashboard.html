@@ -223,6 +223,19 @@
   .gate-dismiss { margin-top: 14px; background: transparent; border: 0; color: var(--muted);
     font-size: 12px; cursor: pointer; text-decoration: underline; }
 
+  /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
+  .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
+    border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
+    cursor: pointer; white-space: nowrap; }
+  .why-btn:hover { background: var(--series-1); color: #fff; }
+  .hero-why-btn { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: #fff;
+    background: var(--series-1); border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  .hero-why-btn:hover { filter: brightness(1.08); }
+
+  .toast-msg { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 300;
+    background: var(--text-primary); color: var(--page); padding: 11px 18px; border-radius: 10px;
+    font-size: 13px; box-shadow: var(--shadow-lift); max-width: 320px; text-align: center; }
+
   /* ---------- mobile ---------- */
   @media (max-width: 640px) {
     .wrap { padding: 0 14px 56px; }
@@ -409,6 +422,8 @@
     <button type="button" class="gate-dismiss" id="gate-dismiss">Maybe later</button>
   </div>
 </div>
+
+<div class="toast-msg" id="toast" hidden></div>
 
 <script>
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -610,6 +625,45 @@ function renderKpis(values, flash) {
   STATE.prevKpiValues = values;
 }
 
+// ---------- "why is this breaking out" demand signal ----------
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+
+async function askWhy(videoId, title) {
+  let data;
+  try {
+    const r = await fetch("/explain-interest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ video_id: videoId }),
+    });
+    data = await r.json();
+  } catch {
+    data = { logged_in: false };
+  }
+  if (data.logged_in) {
+    showToast("Got it — we'll let you know when we can explain why this is breaking out.");
+  } else {
+    showGate({ videoTitle: title });
+  }
+}
+
+function whyButton(videoId, title) {
+  const btn = el("button", { type: "button", class: "why-btn", text: "Why?" });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    askWhy(videoId, title);
+  });
+  return btn;
+}
+
 // ---------- hero ----------
 function emptyState(box, title, hint) {
   box.hidden = false;
@@ -631,9 +685,12 @@ function renderHero(scores) {
     el("div", { class: "hero-eyebrow", text: top.is_outlier ? "Breaking out right now" : "Trending toward a breakout" }),
     el("div", { class: "hero-value", text: top.score.toFixed(2) + "×" }),
   ]);
+  const whyBtn = el("button", { type: "button", class: "hero-why-btn", text: "Why is this breaking out?" });
+  whyBtn.addEventListener("click", () => askWhy(top.video_id, top.title));
   const right = el("div", { class: "hero-right" }, [
     el("a", { class: "hero-title", href: top.url, target: "_blank", rel: "noopener", text: top.title }),
     el("div", { class: "hero-meta", text: `${top.channel} · ${comma(top.view_count)} views · ${top.age_days}d old · ${top.is_short ? "Short" : "Long-form"}` }),
+    whyBtn,
   ]);
   box.append(left, right);
 }
@@ -758,6 +815,7 @@ function renderLeaderboard(scores) {
     const badges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
     if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
     else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
+    badges.push(whyButton(s.video_id, s.title));
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-rank num muted", text: String(i + 1) }),
       el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
@@ -1066,7 +1124,7 @@ function renderAccountArea(data) {
     box.appendChild(out);
   } else {
     const inBtn = el("button", { type: "button", class: "ghost", text: "Sign in" });
-    inBtn.addEventListener("click", showGate);
+    inBtn.addEventListener("click", () => showGate());
     box.appendChild(inBtn);
   }
 }
@@ -1074,7 +1132,19 @@ function renderAccountArea(data) {
 let gatePollTimer = null;
 const GATE_POLL_MS = 4000; // while the gate is open, notice a login from another tab quickly
 
-function showGate() {
+const GATE_DEFAULT_TITLE = "Keep exploring — free";
+const GATE_DEFAULT_SUB = "Sign in with just your email, no password. We'll send a one-time link.";
+
+function showGate(opts = {}) {
+  const h2 = document.querySelector("#gate-overlay h2");
+  const p = document.querySelector("#gate-overlay p");
+  if (opts.videoTitle) {
+    h2.textContent = "Get notified";
+    p.textContent = `Sign in and we'll let you know when we can explain why "${opts.videoTitle}" is breaking out — no password needed.`;
+  } else {
+    h2.textContent = GATE_DEFAULT_TITLE;
+    p.textContent = GATE_DEFAULT_SUB;
+  }
   document.getElementById("gate-overlay").hidden = false;
   document.getElementById("content").classList.add("gated");
   // The real sign-in click usually happens in a different tab (email client

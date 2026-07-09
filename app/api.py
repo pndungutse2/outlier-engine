@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, 
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -25,7 +26,7 @@ from app.auth import (
 )
 from app.config import settings
 from app.db import get_db
-from app.models import Channel, ChannelBaseline, OutlierScore, StatSnapshot, Video
+from app.models import Channel, ChannelBaseline, ExplainerInterest, OutlierScore, StatSnapshot, Video
 from app.notify import notify_new_subscriber, send_login_link
 from app.scoring import OUTLIER_THRESHOLD
 from app.subscribers import InvalidEmail
@@ -150,6 +151,31 @@ async def logout(
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+class ExplainInterestIn(BaseModel):
+    video_id: str
+
+
+@router.post("/explain-interest")
+async def explain_interest(
+    body: ExplainInterestIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """A "Why is this breaking out?" click — the explainer feature doesn't
+    exist yet, so this just records demand (which videos, by whom if signed
+    in) and tells the caller whether to prompt sign-in or just acknowledge.
+    video_id is foreign-keyed to videos — a client sending a bogus id fails
+    the insert, which we swallow (this is a non-critical signal, not worth
+    a hard error over) rather than validating with an extra round-trip first."""
+    sub = await get_current_subscriber(db, session)
+    db.add(ExplainerInterest(video_id=body.video_id, subscriber_id=sub.id if sub else None))
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+    return {"logged_in": sub is not None}
 
 
 @router.get("/outliers")

@@ -19,7 +19,7 @@ from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
 from app.discovery import discover_channels
 from app.ingest import channel_values
-from app.models import AppSettings, Channel, Niche
+from app.models import AppSettings, Channel, ExplainerInterest, Niche, Video
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.youtube import YouTubeClient
@@ -216,3 +216,35 @@ async def newsletter_digest(niche: str | None = None, db: AsyncSession = Depends
     """This week's top outliers for a niche (or all) — the raw material for a
     manual newsletter send. No email goes out from here."""
     return {"niche": niche, "items": await build_digest(db, niche)}
+
+
+@router.get("/explainer-interest")
+async def explainer_interest(limit: int = 20, db: AsyncSession = Depends(get_db)):
+    """Demand signal for the not-yet-built outlier explainer: which videos
+    people actually clicked "Why is this breaking out?" on, most-clicked
+    first, and how many of those clicks came from a signed-in (identifiable)
+    user vs anonymous."""
+    total_col = func.count(ExplainerInterest.id).label("total")
+    signed_in_col = func.count(ExplainerInterest.subscriber_id).label("signed_in")
+    stmt = (
+        select(Video.id, Video.title, Channel.title.label("channel"), total_col, signed_in_col)
+        .join(ExplainerInterest, ExplainerInterest.video_id == Video.id)
+        .join(Channel, Channel.id == Video.channel_id)
+        .group_by(Video.id, Video.title, Channel.title)
+        .order_by(total_col.desc())
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    return {
+        "videos": [
+            {
+                "video_id": video_id,
+                "title": title,
+                "channel": channel,
+                "clicks": total,
+                "signed_in_clicks": signed_in,
+                "url": f"https://youtube.com/watch?v={video_id}",
+            }
+            for video_id, title, channel, total, signed_in in rows
+        ]
+    }

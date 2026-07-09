@@ -184,3 +184,19 @@ class UserSession(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ExplainerInterest(Base):
+    """One row per "Why is this breaking out?" click — the outlier explainer
+    doesn't exist yet, so this is demand signal: which videos people actually
+    want explained, captured before building it. subscriber_id is null for
+    an anonymous click (still counts — the interest is real either way)."""
+
+    __tablename__ = "explainer_interest"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), index=True)
+    subscriber_id: Mapped[int | None] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

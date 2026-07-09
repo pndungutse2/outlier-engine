@@ -241,6 +241,13 @@
       <div id="digest-preview"></div>
     </div>
 
+    <div class="card">
+      <h2>Explainer interest</h2>
+      <p class="note">The outlier explainer ("why is this breaking out") isn't built yet — this is demand
+        signal from the "Why?" buttons on the dashboard, most-clicked video first.</p>
+      <div id="explainer-interest"></div>
+    </div>
+
   </div>
 </div>
 
@@ -448,6 +455,22 @@ async function loadNiches() {
   renderNiches(STATE.niches);
 }
 
+async function loadExplainerInterest() {
+  const data = await api("/admin/explainer-interest");
+  const box = document.getElementById("explainer-interest");
+  box.innerHTML = "";
+  if (!data.videos.length) {
+    box.appendChild(el("div", { class: "sub", text: "No clicks yet." }));
+    return;
+  }
+  data.videos.forEach((v, i) => {
+    box.appendChild(el("div", { class: "digest-item" }, [
+      el("div", { class: "t" }, [el("a", { href: v.url, target: "_blank", rel: "noopener", text: `${i + 1}. ${v.title}` })]),
+      el("div", { class: "m", text: `${v.channel} · ${v.clicks} click${v.clicks === 1 ? "" : "s"} (${v.signed_in_clicks} signed in)` }),
+    ]));
+  });
+}
+
 async function loadAll() {
   const status = document.getElementById("status");
   const content = document.getElementById("content");
@@ -458,6 +481,7 @@ async function loadAll() {
     fillSettingsForm(STATE.settings);
     await loadNiches();
     await loadSubscribers();
+    await loadExplainerInterest();
     status.hidden = true; content.hidden = false;
   } catch (e) {
     status.className = "err";
