@@ -174,6 +174,7 @@
   .muted { color: var(--muted); }
   .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 5px; }
   .table-foot { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .col-meta { display: none; } /* mobile-card-only combined line; shown in the mobile media query */
 
   input[type="text"].tsearch { font-size: 13px; color: var(--text-primary); background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; width: 200px; }
@@ -224,6 +225,75 @@
   .gate-msg.bad { color: var(--critical); }
   .gate-dismiss { margin-top: 14px; background: transparent; border: 0; color: var(--muted);
     font-size: 12px; cursor: pointer; text-decoration: underline; }
+
+  /* ---------- mobile ---------- */
+  @media (max-width: 640px) {
+    .wrap { padding: 0 14px 56px; }
+    header.topbar { margin: 0 -14px 16px; padding: 12px 14px; gap: 10px; }
+    h1 { font-size: 17px; }
+    .sub { font-size: 12px; }
+    .topbar-right { gap: 6px; }
+    #live-text { display: none; } /* the dot alone carries live/paused state; text just eats space */
+    .ghost, #refresh { padding: 9px 11px; font-size: 12.5px; }
+    #account-area .who { max-width: 90px; }
+
+    .filters { gap: 8px; }
+    .method-note { display: none; } /* redundant with the toggle labels; pure vertical cost on a phone */
+    #niche-select, .seg button { min-height: 40px; } /* touch target */
+
+    .niche-card { min-width: 130px; padding: 10px 11px; }
+
+    .hero-card { padding: 16px; gap: 14px; }
+    .hero-value { font-size: 34px; }
+    .hero-title { font-size: 14.5px; }
+
+    /* search inputs at 16px+ so iOS Safari doesn't zoom in on focus */
+    input[type="text"].tsearch, .signup-form input[type="email"], .gate-modal input[type="email"] {
+      font-size: 16px;
+    }
+    .card-head { flex-direction: column; align-items: stretch; }
+    input[type="text"].tsearch { width: 100%; }
+
+    .signup-banner { flex-direction: column; align-items: stretch; padding: 14px; }
+    .signup-copy { flex: none; } /* was flex:1 1 220px for the desktop row layout — in a column that grows to fill vertical space, leaving a gap above the form */
+    .signup-form { flex-direction: column; align-items: stretch; }
+    .signup-form input[type="email"], .signup-form select, .signup-form button { width: 100%; }
+    .signup-close { position: absolute; top: 10px; right: 10px; }
+    .signup-banner { position: relative; }
+
+    .gate-modal { padding: 22px 20px; }
+
+    /* Tables -> cards. Same DOM (table/tr/td), CSS Grid re-lays out each row
+       as a compact card instead of horizontal-scrolling a column-heavy
+       table on a phone. Cells carry col-* classes; grid-template-areas maps
+       each one to a spot in the card independently per table. A col-meta
+       cell (hidden on desktop) holds a combined secondary line. */
+    #leaderboard thead, #channels thead { display: none; }
+    #leaderboard, #leaderboard tbody, #channels, #channels tbody { display: block; width: 100%; }
+    #leaderboard td, #channels td { padding: 0; border: none; }
+
+    #leaderboard tr {
+      display: grid; grid-template-columns: 1fr auto; column-gap: 10px; row-gap: 3px;
+      grid-template-areas: "title title" "channel channel" "score meta";
+      padding: 12px 4px; border-bottom: 1px solid var(--border);
+    }
+    #leaderboard .col-rank, #leaderboard .col-views, #leaderboard .col-age, #leaderboard .col-format { display: none; }
+    #leaderboard .col-title { grid-area: title; white-space: normal; max-width: none; font-weight: 600; font-size: 13.5px; }
+    #leaderboard .col-channel { grid-area: channel; color: var(--text-secondary); font-size: 12.5px; }
+    #leaderboard .col-score { grid-area: score; align-self: center; }
+    #leaderboard .col-meta { display: block; grid-area: meta; text-align: right; font-size: 12px; color: var(--muted); align-self: center; }
+
+    #channels tr {
+      display: grid; grid-template-columns: 1fr auto; column-gap: 10px; row-gap: 3px;
+      grid-template-areas: "title title" "meta meta" "baseline topscore";
+      padding: 12px 4px; border-bottom: 1px solid var(--border);
+    }
+    #channels .col-subs, #channels .col-mad, #channels .col-sample, #channels .col-scored { display: none; }
+    #channels .col-title { grid-area: title; font-weight: 600; font-size: 13.5px; }
+    #channels .col-meta { display: block; grid-area: meta; color: var(--text-secondary); font-size: 12.5px; }
+    #channels .col-baseline { grid-area: baseline; text-align: left; align-self: center; }
+    #channels .col-topscore { grid-area: topscore; text-align: right; align-self: center; font-weight: 600; }
+  }
 </style>
 </head>
 <body>
@@ -415,8 +485,15 @@ function niceStep(max, target) {
 }
 
 // ---------- charts ----------
-function scatter(scores) {
-  const W = 620, H = 360, m = { l: 46, r: 14, t: 12, b: 42 };
+function scatter(scores, compact) {
+  // Compact isn't the desktop viewBox just scaled down — it's its own spec,
+  // designed to render near 1:1 on a phone. Uniformly scaling the desktop
+  // viewBox down (matching a phone's much narrower CSS width) would shrink
+  // the axis text right along with it, past the point of being readable.
+  const W = compact ? 340 : 620, H = compact ? 300 : 360;
+  const m = compact ? { l: 32, r: 8, t: 10, b: 34 } : { l: 46, r: 14, t: 12, b: 42 };
+  const fs = compact ? 10 : 11;
+  const markR = compact ? 4 : 4.6, hitR = compact ? 12 : 13;
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Outlier score versus video age scatter plot" });
   const thr = scores.length ? scores[0].__threshold : 5;
@@ -425,34 +502,33 @@ function scatter(scores) {
   const X = (v) => m.l + (v / xMax) * iw;
   const Y = (v) => m.t + ih - (v / yMax) * ih;
 
-  const yStep = niceStep(yMax, 5);
+  const yStep = niceStep(yMax, compact ? 4 : 5);
   for (let v = 0; v <= yMax + 1e-9; v += yStep) {
     svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
-    svg.appendChild(el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)", text: (v % 1 ? v.toFixed(1) : v) + "×" }));
+    svg.appendChild(el("text", { x: m.l - 7, y: Y(v) + 4, "text-anchor": "end", "font-size": fs, fill: "var(--muted)", text: (v % 1 ? v.toFixed(1) : v) + "×" }));
   }
-  const xStep = niceStep(xMax, 6);
+  const xStep = niceStep(xMax, compact ? 4 : 6);
   for (let v = 0; v <= xMax + 1e-9; v += xStep) {
-    svg.appendChild(el("text", { x: X(v), y: m.t + ih + 18, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)", text: Math.round(v) }));
+    svg.appendChild(el("text", { x: X(v), y: m.t + ih + 16, "text-anchor": "middle", "font-size": fs, fill: "var(--muted)", text: Math.round(v) }));
   }
-  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": 11.5, fill: "var(--text-secondary)", text: "days since published" }));
+  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": fs + 0.5, fill: "var(--text-secondary)", text: "days since published" }));
   svg.appendChild(el("line", { x1: m.l, y1: m.t + ih, x2: m.l + iw, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
 
   if (thr <= yMax) {
     svg.appendChild(el("line", { x1: m.l, y1: Y(thr), x2: m.l + iw, y2: Y(thr), stroke: "var(--critical)", "stroke-width": 2 }));
-    svg.appendChild(el("text", { x: m.l + iw, y: Y(thr) - 6, "text-anchor": "end", "font-size": 11, fill: "var(--critical)", "font-weight": 600, text: `${thr}× outlier threshold` }));
+    svg.appendChild(el("text", { x: m.l + iw, y: Y(thr) - 6, "text-anchor": "end", "font-size": fs, fill: "var(--critical)", "font-weight": 600, text: `${thr}× threshold` }));
   }
 
   for (const s of scores) {
     const cx = X(s.age_days), cy = Y(s.score), color = s.is_short ? "var(--series-2)" : "var(--series-1)";
     let mark;
     if (s.is_short) {
-      const r = 4.6;
-      mark = el("rect", { x: cx - r, y: cy - r, width: r*2, height: r*2, transform: `rotate(45 ${cx} ${cy})`, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
+      mark = el("rect", { x: cx - markR, y: cy - markR, width: markR*2, height: markR*2, transform: `rotate(45 ${cx} ${cy})`, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
     } else {
-      mark = el("circle", { cx, cy, r: 4.6, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
+      mark = el("circle", { cx, cy, r: markR, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
     }
     const hit = el("circle", {
-      cx, cy, r: 13, fill: "transparent", class: "mark-hit", tabindex: "0",
+      cx, cy, r: hitR, fill: "transparent", class: "mark-hit", tabindex: "0",
       role: "img", "aria-label": `${s.title}, ${s.channel}, score ${s.score.toFixed(2)}×, ${comma(s.view_count)} views, ${s.age_days} days old`,
     });
     wireHover(hit, mark, (x, y) => showTooltip(x, y, s.title, s.channel, [
@@ -466,7 +542,7 @@ function scatter(scores) {
   return svg;
 }
 
-function distribution(scores) {
+function distribution(scores, compact) {
   const bands = [
     { lo: 0, hi: 0.5, label: "0–0.5×" },
     { lo: 0.5, hi: 1, label: "0.5–1×" },
@@ -476,7 +552,9 @@ function distribution(scores) {
     { lo: 5, hi: Infinity, label: "≥5×" },
   ];
   const counts = bands.map(b => scores.filter(s => s.score >= b.lo && s.score < b.hi).length);
-  const W = 620, H = 360, m = { l: 40, r: 14, t: 16, b: 46 };
+  const W = compact ? 340 : 620, H = compact ? 300 : 360;
+  const m = compact ? { l: 26, r: 8, t: 14, b: 38 } : { l: 40, r: 14, t: 16, b: 46 };
+  const fs = compact ? 9.5 : 11;
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   const cMax = Math.max(1, ...counts);
   // counts are always whole numbers — floor the step at 1 (niceStep can go
@@ -489,9 +567,9 @@ function distribution(scores) {
   for (let i = 0; i * yStep <= yTickMax + 1e-9; i++) {
     const v = i * yStep;
     svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
-    svg.appendChild(el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)", text: v }));
+    svg.appendChild(el("text", { x: m.l - 6, y: Y(v) + 4, "text-anchor": "end", "font-size": fs, fill: "var(--muted)", text: v }));
   }
-  const band = iw / bands.length, bw = Math.min(24, band - 14);
+  const band = iw / bands.length, bw = Math.min(compact ? 18 : 24, band - (compact ? 8 : 14));
   counts.forEach((c, i) => {
     const x = m.l + i * band + (band - bw) / 2, y = Y(c), h = m.t + ih - y;
     const r = Math.min(4, bw / 2);
@@ -504,12 +582,12 @@ function distribution(scores) {
         "aria-label": `${bands[i].label}: ${c} video${c===1?"":"s"}` });
       wireHover(hit, p, (px, py) => showTooltip(px, py, bands[i].label, null, [{ label: "Videos", value: String(c) }]));
       svg.append(p, hit);
-      svg.appendChild(el("text", { x: x + bw / 2, y: y - 6, "text-anchor": "middle", "font-size": 11.5, "font-weight": 600, fill: "var(--text-primary)", text: c }));
+      svg.appendChild(el("text", { x: x + bw / 2, y: y - 6, "text-anchor": "middle", "font-size": fs + 0.5, "font-weight": 600, fill: "var(--text-primary)", text: c }));
     }
-    svg.appendChild(el("text", { x: m.l + i * band + band / 2, y: m.t + ih + 18, "text-anchor": "middle", "font-size": 10.5, fill: "var(--muted)", text: bands[i].label }));
+    svg.appendChild(el("text", { x: m.l + i * band + band / 2, y: m.t + ih + 16, "text-anchor": "middle", "font-size": fs - 0.5, fill: "var(--muted)", text: bands[i].label }));
   });
   svg.appendChild(el("line", { x1: m.l, y1: m.t + ih, x2: m.l + iw, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
-  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 6, "text-anchor": "middle", "font-size": 11.5, fill: "var(--text-secondary)", text: "outlier score band (× channel baseline)" }));
+  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": fs + 0.5, fill: "var(--text-secondary)", text: compact ? "score band" : "outlier score band (× channel baseline)" }));
   return svg;
 }
 
@@ -694,13 +772,15 @@ function renderLeaderboard(scores) {
     if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
     else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
     body.appendChild(el("tr", {}, [
-      el("td", { class: "num muted", text: String(i + 1) }),
-      el("td", { class: "title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
-      el("td", { text: s.channel }),
-      el("td", { class: "num" }, badges),
-      el("td", { class: "num", text: comma(s.view_count) }),
-      el("td", { class: "num", text: s.age_days + "d" }),
-      el("td", {}, [el("span", { class: "pill", text: s.is_short ? "Short" : "Long" })]),
+      el("td", { class: "col-rank num muted", text: String(i + 1) }),
+      el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
+      el("td", { class: "col-channel", text: s.channel }),
+      el("td", { class: "col-score num" }, badges),
+      el("td", { class: "col-views num", text: comma(s.view_count) }),
+      el("td", { class: "col-age num", text: s.age_days + "d" }),
+      el("td", { class: "col-format" }, [el("span", { class: "pill", text: s.is_short ? "Short" : "Long" })]),
+      // mobile-only combined line — desktop keeps the separate sortable columns above
+      el("td", { class: "col-meta", text: `${comma(s.view_count)} views · ${s.age_days}d · ${s.is_short ? "Short" : "Long"}` }),
     ]));
   });
   t.appendChild(body);
@@ -751,13 +831,15 @@ function renderChannels(channels, metric, scoredCount, topScore) {
   const body = el("tbody");
   rows.forEach(({ c, b, scored, top }) => {
     body.appendChild(el("tr", {}, [
-      el("td", { text: c.title }),
-      el("td", { class: "num", text: fmt(c.subscriber_count) }),
-      el("td", { class: "num", text: b ? bval(b.median) : "—" }),
-      el("td", { class: "num", text: b ? bval(b.mad) : "—" }),
-      el("td", { class: "num", text: b ? b.sample_size : "—" }),
-      el("td", { class: "num", text: scored }),
-      el("td", { class: "num", text: top ? top.toFixed(2) + "×" : "—" }),
+      el("td", { class: "col-title", text: c.title }),
+      el("td", { class: "col-subs num", text: fmt(c.subscriber_count) }),
+      el("td", { class: "col-baseline num", text: b ? bval(b.median) : "—" }),
+      el("td", { class: "col-mad num", text: b ? bval(b.mad) : "—" }),
+      el("td", { class: "col-sample num", text: b ? b.sample_size : "—" }),
+      el("td", { class: "col-scored num", text: scored }),
+      el("td", { class: "col-topscore num", text: top ? top.toFixed(2) + "×" : "—" }),
+      // mobile-only combined line — desktop keeps the separate sortable columns above
+      el("td", { class: "col-meta", text: `${fmt(c.subscriber_count)} subs · sample ${b ? b.sample_size : "—"} · scored ${scored}` }),
     ]));
   });
   t.appendChild(body);
@@ -827,12 +909,30 @@ function render(opts = {}) {
   renderKpis({ channels: s.channels, videos: s.videos, snapshots: s.snapshots, baselines: s.baselines, scored: scores.length, outliers }, !!opts.flashKpis);
   renderHero(sortedScores);
 
-  document.getElementById("scatter").replaceChildren(scatter(scores));
-  document.getElementById("dist").replaceChildren(distribution(scores));
+  renderCharts(scores);
   renderLeaderboard(scores);
   renderChannels(d.channels, metric, scoredCount, topScore);
   renderInsights(d, scores, { outliers, metric });
 }
+
+// Charts are their own viewBox spec at narrow widths (see scatter/distribution
+// comments) rather than one spec CSS-scaled down, so text stays legible on a
+// phone. isCompact reads the actual card width (not window width) since the
+// same card renders narrower even on desktop once grid2 goes to 2 columns.
+function isCompact() {
+  const container = document.getElementById("scatter");
+  return container ? container.clientWidth < 480 : window.innerWidth < 480;
+}
+function renderCharts(scores) {
+  const compact = isCompact();
+  document.getElementById("scatter").replaceChildren(scatter(scores, compact));
+  document.getElementById("dist").replaceChildren(distribution(scores, compact));
+}
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (STATE.currentScores) renderCharts(STATE.currentScores); }, 200);
+});
 
 // ---------- live / polling ----------
 function relTime(ms) {
