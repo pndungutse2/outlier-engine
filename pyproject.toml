@@ -16,6 +16,9 @@ dependencies = [
     "aiosmtplib>=3.0",     # signup notification emails (app/notify.py)
     "youtube-transcript-api>=0.6",  # transcript pipeline tier 1-2: YouTube's own captions (app/transcribe.py)
     "yt-dlp>=2024.10",     # transcript pipeline tier 3: audio extraction fallback (app/transcribe.py)
+    "bgutil-ytdlp-pot-provider",  # PO Token plugin — YouTube requires these for format/stream
+                                   # requests even with cookies; queries the bgutil-ytdlp-pot-provider
+                                   # companion service (separate Railway service) for tokens.
     "openai>=1.50",        # transcript pipeline tier 3: Whisper "translate" transcription (app/transcribe.py)
     "stripe>=11.0",        # explainer paywall: Checkout, Customer Portal, webhooks (app/billing.py)
 ]

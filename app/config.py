@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     # unauthenticated downloads, same as today.
     yt_dlp_cookies: str = ""
 
+    # Base URL of the bgutil-ytdlp-pot-provider companion service (a
+    # separate Railway service running brainicism/bgutil-ytdlp-pot-provider)
+    # — YouTube requires a PO (Proof-of-Origin) Token for format/stream
+    # requests, cookies or not; yt-dlp queries this service to generate one
+    # per video instead of implementing the attestation crypto itself.
+    # Empty = no PO Token sent, which surfaces as yt-dlp's "Requested format
+    # is not available" error.
+    yt_dlp_pot_provider_url: str = ""
+
     # Explainer paywall (app/billing.py). Empty secret key = billing
     # endpoints disabled, same graceful-degradation pattern as OpenAI/SMTP.
     stripe_secret_key: str = ""

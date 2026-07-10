@@ -120,6 +120,10 @@ def _download_audio_sync(video_id: str) -> str:
     cookiefile = _cookiefile_path()
     if cookiefile:
         ydl_opts["cookiefile"] = cookiefile
+    if settings.yt_dlp_pot_provider_url:
+        ydl_opts["extractor_args"] = {
+            "youtubepot-bgutilhttp": {"base_url": [settings.yt_dlp_pot_provider_url]}
+        }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
     files = os.listdir(tmp_dir)

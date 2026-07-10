@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.transcribe as transcribe_module
 from app.admin_auth import require_admin
 from app.auth import ONLINE_THRESHOLD
+from app.config import settings
 from app.db import get_db
 from app.discovery import discover_channels
 from app.explain import backfill_explanations
@@ -327,14 +328,20 @@ async def transcript_errors(db: AsyncSession = Depends(get_db), limit: int = 20)
 
 
 @router.get("/debug/yt-dlp")
-async def debug_yt_dlp(use_cookies: bool = True, player_client: str | None = None):
-    """Temporary diagnostic for the yt-dlp/Deno n-challenge issue (see the
-    Dockerfile and transcribe.py) — confirms whether Deno is actually on
-    PATH and what yt-dlp's own format extraction returns for a real video,
-    without spending a full audio download (simulate=True). use_cookies and
-    player_client let you A/B the same request against the same container
-    to isolate which variable actually causes "Requested format is not
-    available" — e.g. ?use_cookies=false or ?player_client=web,mweb,android."""
+async def debug_yt_dlp(
+    use_cookies: bool = True,
+    player_client: str | None = None,
+    pot_provider_url: str | None = None,
+):
+    """Temporary diagnostic for the yt-dlp/Deno/PO-Token chain (see the
+    Dockerfile and transcribe.py) — confirms whether Deno is on PATH and
+    what yt-dlp's own format extraction returns for a real video, without
+    spending a full audio download (simulate=True). use_cookies,
+    player_client, and pot_provider_url let you A/B the same request
+    against the same container to isolate which variable actually causes
+    "Requested format is not available" — e.g. ?use_cookies=false, or
+    ?pot_provider_url=http://host:4416 to test a provider before it's
+    wired in as YT_DLP_POT_PROVIDER_URL."""
     import shutil
     import subprocess
 
@@ -356,8 +363,14 @@ async def debug_yt_dlp(use_cookies: bool = True, player_client: str | None = Non
     cookiefile = transcribe_module._cookiefile_path() if use_cookies else None
     if cookiefile:
         ydl_opts["cookiefile"] = cookiefile
+    extractor_args = {}
     if player_client:
-        ydl_opts["extractor_args"] = {"youtube": {"player_client": player_client.split(",")}}
+        extractor_args["youtube"] = {"player_client": player_client.split(",")}
+    pot_url = pot_provider_url or settings.yt_dlp_pot_provider_url or None
+    if pot_url:
+        extractor_args["youtubepot-bgutilhttp"] = {"base_url": [pot_url]}
+    if extractor_args:
+        ydl_opts["extractor_args"] = extractor_args
     extraction_result = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -378,6 +391,7 @@ async def debug_yt_dlp(use_cookies: bool = True, player_client: str | None = Non
         "yt_dlp_version": yt_dlp.version.__version__,
         "cookiefile_configured": cookiefile is not None,
         "player_client": player_client,
+        "pot_provider_url_used": pot_url,
         "extraction_test": extraction_result,
     }
 
