@@ -176,7 +176,11 @@
   .title-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--muted); }
   .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 5px; }
-  .table-foot { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .table-foot { font-size: 12px; color: var(--muted); margin-top: 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .pagination { display: flex; align-items: center; gap: 8px; }
+  .pagination button.ghost { padding: 5px 10px; font-size: 12px; }
+  .pagination .page-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .col-meta { display: none; } /* mobile-card-only combined line; shown in the mobile media query */
 
   input[type="text"].tsearch { font-size: 13px; color: var(--text-primary); background: var(--surface-2);
@@ -433,6 +437,7 @@
           Channels without a baseline don't yet have enough mature videos to trust one. Click a column to sort.</p>
         <div id="channels-wrap" style="overflow-x:auto"><table id="channels"></table></div>
         <div class="empty" id="channels-empty" hidden></div>
+        <div class="table-foot" id="channels-count"></div>
       </div>
 
       <div class="card insights" id="insights"></div>
@@ -837,6 +842,42 @@ function renderInsights(d, scores, derived) {
 // ---------- sortable tables ----------
 const SORT = { leaderboard: { key: "score", dir: "desc" }, channels: { key: "subscriber_count", dir: "desc" } };
 const SEARCH = { leaderboard: "", channels: "" };
+const PAGE_SIZE = 20;
+const PAGE = { leaderboard: 1, channels: 1 };
+
+// Shared by both paginated tables. Clamping (rather than resetting to 1 on
+// every search/sort/filter change) means one code path handles all of it —
+// a filter shrinking the result set below the current page just pulls the
+// page back into range instead of showing something empty.
+function paginate(tableKey, rows) {
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  PAGE[tableKey] = Math.min(Math.max(PAGE[tableKey], 1), totalPages);
+  const start = (PAGE[tableKey] - 1) * PAGE_SIZE;
+  return { shown: rows.slice(start, start + PAGE_SIZE), start, totalPages };
+}
+
+function renderPaginationFoot(footId, tableKey, totalCount, shown, start, totalPages, rerender) {
+  const foot = document.getElementById(footId);
+  foot.innerHTML = "";
+  if (!totalCount) return;
+  const label = totalPages > 1
+    ? `Showing ${comma(start + 1)}–${comma(start + shown.length)} of ${comma(totalCount)}`
+    : `${comma(totalCount)} ${totalCount === 1 ? "row" : "rows"}`;
+  foot.appendChild(el("span", { text: label }));
+  if (totalPages > 1) {
+    const prev = el("button", { type: "button", class: "ghost", text: "‹ Prev" });
+    prev.disabled = PAGE[tableKey] <= 1;
+    prev.addEventListener("click", () => { PAGE[tableKey]--; rerender(); });
+    const next = el("button", { type: "button", class: "ghost", text: "Next ›" });
+    next.disabled = PAGE[tableKey] >= totalPages;
+    next.addEventListener("click", () => { PAGE[tableKey]++; rerender(); });
+    foot.appendChild(el("div", { class: "pagination" }, [
+      prev,
+      el("span", { class: "page-label", text: `Page ${PAGE[tableKey]} of ${totalPages}` }),
+      next,
+    ]));
+  }
+}
 function sortRows(rows, key, dir, getter) {
   const sorted = [...rows].sort((a, b) => {
     const av = getter(a, key), bv = getter(b, key);
@@ -874,7 +915,7 @@ function renderLeaderboard(scores) {
     wrap.hidden = true;
     emptyState(empty, "No videos match your filters.",
       q ? `Nothing matches "${q}" in the current selection.` : "Try widening the niche, method, or format filter above.");
-    document.getElementById("leaderboard-count").textContent = "";
+    document.getElementById("leaderboard-count").innerHTML = "";
     return;
   }
   wrap.hidden = false; empty.hidden = true;
@@ -890,14 +931,14 @@ function renderLeaderboard(scores) {
     el("th", { text: "" }),
   ])));
   const body = el("tbody");
-  const shown = rows.slice(0, 20);
+  const { shown, start, totalPages } = paginate("leaderboard", rows);
   shown.forEach((s, i) => {
     const badges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
     if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
     else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
     badges.push(whyButton(s.video_id, s.title));
     body.appendChild(el("tr", {}, [
-      el("td", { class: "col-rank num muted", text: String(i + 1) }),
+      el("td", { class: "col-rank num muted", text: String(start + i + 1) }),
       el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
       el("td", { class: "col-channel", text: s.channel }),
       el("td", { class: "col-score num" }, badges),
@@ -909,8 +950,7 @@ function renderLeaderboard(scores) {
     ]));
   });
   t.appendChild(body);
-  document.getElementById("leaderboard-count").textContent =
-    rows.length > shown.length ? `Showing ${shown.length} of ${comma(rows.length)}` : `${comma(rows.length)} video${rows.length===1?"":"s"}`;
+  renderPaginationFoot("leaderboard-count", "leaderboard", rows.length, shown, start, totalPages, resort);
 }
 
 function renderChannels(channels, metric, scoredCount, topScore) {
@@ -938,6 +978,7 @@ function renderChannels(channels, metric, scoredCount, topScore) {
   if (!rows.length) {
     wrap.hidden = true;
     emptyState(empty, "No channels match your search.", `Nothing matches "${q}".`);
+    document.getElementById("channels-count").innerHTML = "";
     return;
   }
   wrap.hidden = false; empty.hidden = true;
@@ -954,7 +995,8 @@ function renderChannels(channels, metric, scoredCount, topScore) {
     sortableTh("Top score", "top_score", "num", SORT.channels, resort),
   ])));
   const body = el("tbody");
-  rows.forEach(({ c, b, scored, top }) => {
+  const { shown, start, totalPages } = paginate("channels", rows);
+  shown.forEach(({ c, b, scored, top }) => {
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-title", text: c.title }),
       el("td", { class: "col-subs num", text: fmt(c.subscriber_count) }),
@@ -968,6 +1010,7 @@ function renderChannels(channels, metric, scoredCount, topScore) {
     ]));
   });
   t.appendChild(body);
+  renderPaginationFoot("channels-count", "channels", rows.length, shown, start, totalPages, resort);
 }
 
 // ---------- main render ----------
