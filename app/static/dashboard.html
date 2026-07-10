@@ -135,6 +135,9 @@
   .stack { display: grid; gap: 18px; }
 
   /* ---------- insights ---------- */
+  /* Now the lead card at the top of #content (moved out of .stack, which
+     supplied spacing via grid-gap before) — needs its own margin. */
+  .card.insights { margin-bottom: 18px; }
   .insight-lead { font-size: 16px; line-height: 1.5; color: var(--text-primary); margin: 0 0 12px; }
   .insight-lead a { color: inherit; text-decoration: underline; text-decoration-color: var(--border); }
   .insight-lead b { font-weight: 700; }
@@ -342,23 +345,9 @@
     </div>
   </header>
 
-  <div class="signup-banner" id="signup-banner" hidden>
-    <div class="signup-copy">
-      <div class="signup-title">Get the weekly outlier digest — free</div>
-      <div class="signup-sub">Top breakouts per niche, once a week. No spam, unsubscribe anytime.</div>
-    </div>
-    <form class="signup-form" id="signup-form">
-      <input type="text" name="company" class="signup-hp" tabindex="-1" autocomplete="off" />
-      <input type="email" id="signup-email" placeholder="you@example.com" required />
-      <select id="signup-niche"><option value="">All niches</option></select>
-      <button type="submit" class="ghost">Subscribe</button>
-      <span class="signup-msg" id="signup-msg"></span>
-    </form>
-    <button type="button" class="signup-close" id="signup-close" aria-label="Dismiss">×</button>
-  </div>
-
   <div id="status">Loading dashboard…</div>
   <div id="content" hidden>
+    <div class="card insights" id="insights"></div>
     <div class="filters">
       <select id="niche-select" aria-label="Niche"></select>
       <div class="seg" id="method-toggle" role="tablist" aria-label="Scoring method">
@@ -443,10 +432,25 @@
         <div class="table-foot" id="channels-count"></div>
       </div>
 
-      <div class="card insights" id="insights"></div>
     </div>
   </div>
 </div>
+
+<div class="signup-banner" id="signup-banner" hidden>
+  <div class="signup-copy">
+    <div class="signup-title">Get the weekly outlier digest — free</div>
+    <div class="signup-sub">Top breakouts per niche, once a week. No spam, unsubscribe anytime.</div>
+  </div>
+  <form class="signup-form" id="signup-form">
+    <input type="text" name="company" class="signup-hp" tabindex="-1" autocomplete="off" />
+    <input type="email" id="signup-email" placeholder="you@example.com" required />
+    <select id="signup-niche"><option value="">All niches</option></select>
+    <button type="submit" class="ghost">Subscribe</button>
+    <span class="signup-msg" id="signup-msg"></span>
+  </form>
+  <button type="button" class="signup-close" id="signup-close" aria-label="Dismiss">×</button>
+</div>
+
 <div class="tooltip" id="tooltip" hidden></div>
 
 <div class="gate-overlay" id="gate-overlay" hidden>
