@@ -253,9 +253,18 @@
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
     cursor: pointer; white-space: nowrap; }
   .why-btn:hover { background: var(--series-1); color: #fff; }
+  .why-btn.ready { color: var(--good); border-color: var(--good); }
+  .why-btn.ready:hover { background: var(--good); color: #fff; }
+  .why-btn.errored { color: var(--critical); border-color: var(--critical); }
   .hero-why-btn { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: #fff;
     background: var(--series-1); border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
   .hero-why-btn:hover { filter: brightness(1.08); }
+
+  /* ---------- momentum (score change vs. the previous refresh run) ---------- */
+  .momentum-badge { display: inline-block; font-size: 11px; font-weight: 600; margin-left: 4px;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .momentum-badge.up { color: var(--good); }
+  .momentum-badge.down { color: var(--critical); }
 
   /* ---------- mobile ---------- */
   @media (max-width: 640px) {
@@ -746,14 +755,29 @@ async function askWhy(videoId, title, btn) {
   }
 }
 
-function whyButton(videoId, title) {
-  const btn = el("button", { type: "button", class: "why-btn", text: "Why?" });
+function whyButton(videoId, title, explanationStatus) {
+  const label = explanationStatus === "ok" ? "Why ✓"
+    : explanationStatus === "pending" ? "Why…"
+    : explanationStatus === "failed" ? "Why ⚠"
+    : "Why?";
+  const cls = "why-btn" + (explanationStatus === "ok" ? " ready" : explanationStatus === "failed" ? " errored" : "");
+  const btn = el("button", { type: "button", class: cls, text: label });
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     askWhy(videoId, title, btn);
   });
   return btn;
+}
+function momentumBadge(m) {
+  if (!m || m.direction === "flat") return null;
+  const up = m.direction === "up";
+  const sign = m.delta > 0 ? "+" : "";
+  return el("span", {
+    class: "momentum-badge " + (up ? "up" : "down"),
+    text: `${up ? "▲" : "▼"} ${sign}${m.delta.toFixed(2)}×`,
+    title: `${m.prev_score.toFixed(2)}× last run → now`,
+  });
 }
 
 // ---------- hero ----------
@@ -1004,9 +1028,11 @@ function renderLeaderboard(scores) {
   const { shown, start, totalPages } = paginate("leaderboard", rows);
   shown.forEach((s, i) => {
     const badges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
+    const momentum = momentumBadge(s.momentum);
+    if (momentum) badges.push(momentum);
     if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
     else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
-    badges.push(whyButton(s.video_id, s.title));
+    badges.push(whyButton(s.video_id, s.title, s.explanation_status));
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-rank num muted", text: String(start + i + 1) }),
       el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),

@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -37,6 +37,7 @@ from app.models import (
     Channel,
     ChannelBaseline,
     ExplainerInterest,
+    Explanation,
     OutlierScore,
     StatSnapshot,
     Video,
@@ -392,16 +393,32 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         snap_stmt = snap_stmt.where(Video.channel_id.in_(channel_ids))
     snapshots_n = (await db.execute(snap_stmt)).scalar_one()
 
-    # Latest score per (video, method), joined to video, channel, latest view count.
-    latest_score = (
-        select(OutlierScore)
-        .distinct(OutlierScore.video_id, OutlierScore.method)
-        .order_by(
-            OutlierScore.video_id, OutlierScore.method, OutlierScore.scored_at.desc()
+    # Every OutlierScore row scored_at a given (video, method) forms a full
+    # run-over-run history (analyze.py inserts a fresh row each run, never
+    # updates one in place) — rank each video/method's rows by recency so we
+    # can pull both the latest (rn=1) and the prior run (rn=2) for momentum,
+    # without a second round-trip. Built as two separate subquery instances
+    # (not one reused twice) so each gets its own "rn" column to filter on —
+    # reusing the same subquery object for both aliases would make the two
+    # rn references ambiguous.
+    def _ranked_scores():
+        return (
+            select(
+                OutlierScore,
+                func.row_number()
+                .over(
+                    partition_by=(OutlierScore.video_id, OutlierScore.method),
+                    order_by=OutlierScore.scored_at.desc(),
+                )
+                .label("rn"),
+            )
+            .subquery()
         )
-        .subquery()
-    )
-    score = aliased(OutlierScore, latest_score)
+
+    ranked_latest = _ranked_scores()
+    ranked_prev = _ranked_scores()
+    score = aliased(OutlierScore, ranked_latest)
+    prev = aliased(OutlierScore, ranked_prev)
     latest_snap = (
         select(StatSnapshot.video_id, StatSnapshot.view_count)
         .distinct(StatSnapshot.video_id)
@@ -409,10 +426,24 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         .subquery()
     )
     score_stmt = (
-        select(score, Video, Channel, latest_snap.c.view_count)
+        select(
+            score, Video, Channel, latest_snap.c.view_count,
+            Explanation.status, prev.score, prev.scored_at,
+        )
         .join(Video, Video.id == score.video_id)
         .join(Channel, Channel.id == Video.channel_id)
         .join(latest_snap, latest_snap.c.video_id == Video.id, isouter=True)
+        .join(Explanation, Explanation.video_id == Video.id, isouter=True)
+        .join(
+            prev,
+            and_(
+                prev.video_id == score.video_id,
+                prev.method == score.method,
+                ranked_prev.c.rn == 2,
+            ),
+            isouter=True,
+        )
+        .where(ranked_latest.c.rn == 1)
         .order_by(score.score.desc())
     )
     if niche is not None:
@@ -433,8 +464,23 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
             "view_count": vc,
             "age_days": max((now - v.published_at).days, 0),
             "published_at": v.published_at.isoformat(),
+            "explanation_status": expl_status or "none",
+            "momentum": (
+                {
+                    "delta": round(s.score - prev_score, 3),
+                    "direction": (
+                        "up" if s.score > prev_score
+                        else "down" if s.score < prev_score
+                        else "flat"
+                    ),
+                    "prev_score": round(prev_score, 3),
+                    "prev_scored_at": prev_scored_at.isoformat(),
+                }
+                if prev_score is not None
+                else None
+            ),
         }
-        for s, v, c, vc in score_rows
+        for s, v, c, vc, expl_status, prev_score, prev_scored_at in score_rows
     ]
 
     # Latest baseline per (channel, metric, format), nested as baselines[metric][format].
