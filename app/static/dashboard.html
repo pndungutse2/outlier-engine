@@ -130,13 +130,6 @@
   .hero-title:hover { text-decoration: underline; }
   .hero-meta { font-size: 12.5px; color: var(--text-secondary); }
 
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
-  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
-  /* Grid items default to min-width:auto, so a 1fr track won't shrink below
-     its content's intrinsic width — the scanner's nowrap terminal lines
-     would otherwise force the whole column wider than the viewport instead
-     of being clipped/ellipsized inside it. */
-  .grid2 > .card { min-width: 0; }
   .stack { display: grid; gap: 18px; }
 
   /* ---------- insights ---------- */
@@ -150,22 +143,21 @@
   .insight-lines li { font-size: 13.5px; line-height: 1.55; margin-bottom: 6px; color: var(--text-secondary); }
   .insight-lines li b { color: var(--text-primary); font-weight: 600; }
 
-  svg { width: 100%; height: auto; display: block; }
-  .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
-  .legend .k { display: inline-flex; align-items: center; gap: 6px; }
-  .mark-hit { cursor: pointer; }
-
   /* ---------- breakout scanner (terminal-style feed) ---------- */
   /* Deliberately dark in both light and dark page themes — a terminal
      reads as a terminal because it doesn't adapt; flipping it light in
-     light mode would break the whole affordance. */
-  .scanfeed { background: #0a0d0a; border: 1px solid #1c231c; border-radius: 8px;
-    padding: 12px 14px; font-family: ui-monospace, "SF Mono", Consolas, "Cascadia Code", monospace;
-    font-size: 12.5px; line-height: 1.7; max-height: 360px; overflow-y: auto; }
-  .scanfeed-line { display: flex; align-items: baseline; gap: 8px; padding: 2px 0;
-    white-space: nowrap; opacity: 0; animation: scanline-in .32s ease forwards;
-    color: inherit; text-decoration: none; }
-  .scanfeed-line.no-anim { opacity: 1; animation: none; }
+     light mode would break the whole affordance. The whole card commits
+     to the console look, not just an inset panel inside a normal card. */
+  .card.scanner-card { background: #0a0d0a; border-color: #1c231c; margin-bottom: 18px; }
+  .scanner-card h2 { color: #6b7568; }
+  .scanner-card .note { color: #8a9385; }
+  .scanfeed-viewport { position: relative; height: 460px; overflow: hidden; border-radius: 8px;
+    font-family: ui-monospace, "SF Mono", Consolas, "Cascadia Code", monospace; font-size: 12.5px; }
+  .scanfeed-viewport:hover .scanfeed-track { animation-play-state: paused; }
+  .scanfeed-track { animation: scanfeed-scroll 70s linear infinite; }
+  @keyframes scanfeed-scroll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
+  .scanfeed-line { display: flex; align-items: baseline; gap: 8px; padding: 5px 2px;
+    white-space: nowrap; color: inherit; text-decoration: none; }
   .scanfeed-line:hover .sf-title { text-decoration: underline; }
   .sf-tag { flex: none; font-weight: 700; }
   .sf-tag.hit { color: #3ddc84; }      /* breakout — matches --good's role, terminal-bright */
@@ -177,30 +169,16 @@
   .sf-meta { flex: none; color: #5c6459; padding-left: 10px; }
   .sf-momentum.up { color: #3ddc84; }
   .sf-momentum.down { color: #e6635a; }
+  .scanfeed-cursor-row { position: absolute; left: 16px; bottom: 10px; }
   .scanfeed-cursor { display: inline-block; width: 7px; height: 13px; background: #3ddc84;
-    margin-top: 4px; animation: scanline-blink 1s step-end infinite; }
-  .scanfeed-empty { color: #5c6459; padding: 6px 0; }
-  @keyframes scanline-in { from { opacity: 0; transform: translateX(-3px); } to { opacity: 1; transform: none; } }
+    animation: scanline-blink 1s step-end infinite; }
+  .scanfeed-empty { color: #5c6459; padding: 10px 2px; }
   @keyframes scanline-blink { 50% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) {
-    .scanfeed-line { animation: none; opacity: 1; }
+    .scanfeed-track { animation: none; }
+    .scanfeed-viewport { overflow-y: auto; }
     .scanfeed-cursor { animation: none; }
   }
-  .mark-hit:focus { outline: none; }
-  .mark-hover { filter: brightness(1.18); }
-
-  /* ---------- tooltip ---------- */
-  .tooltip { position: fixed; z-index: 100; background: var(--text-primary); color: var(--page);
-    border-radius: 8px; padding: 9px 12px; font-size: 12.5px; max-width: 260px; box-shadow: var(--shadow-lift);
-    pointer-events: none; }
-  .tooltip .tt-title { font-weight: 650; margin-bottom: 1px; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; max-width: 240px; }
-  .tooltip .tt-sub { opacity: .7; font-size: 11.5px; margin-bottom: 6px; }
-  .tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
-  .tooltip .tt-row + .tt-row { margin-top: 1px; }
-  .tooltip .tt-label { opacity: .7; }
-  .tooltip .tt-value { font-weight: 600; }
-
   /* ---------- tables ---------- */
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
@@ -434,18 +412,13 @@
 
     <div class="card hero-card" id="hero"></div>
 
-    <div class="grid2">
-      <div class="card">
-        <h2>Breakout scanner</h2>
-        <p class="note">Live feed of what's crossing — or approaching — the outlier threshold right now, ranked by
-          strength. The full, sortable list is in the table below.</p>
-        <div id="scanfeed"></div>
-      </div>
-      <div class="card">
-        <h2>Score distribution</h2>
-        <p class="note">How many scored videos fall in each score band. A healthy corpus clusters near 1× (typical),
-          with a thin tail past the threshold — those are the outliers worth studying.</p>
-        <div id="dist"></div>
+    <div class="card scanner-card">
+      <h2>Breakout scanner</h2>
+      <p class="note">Live feed of what's crossing — or approaching — the outlier threshold right now, ranked by
+        strength. The full, sortable list is in the table below.</p>
+      <div class="scanfeed-viewport" id="scanfeed-viewport">
+        <div class="scanfeed-track" id="scanfeed"></div>
+        <div class="scanfeed-cursor-row"><span class="scanfeed-cursor"></span></div>
       </div>
     </div>
 
@@ -490,8 +463,6 @@
   </form>
   <button type="button" class="signup-close" id="signup-close" aria-label="Dismiss">×</button>
 </div>
-
-<div class="tooltip" id="tooltip" hidden></div>
 
 <div class="gate-overlay" id="gate-overlay" hidden>
   <div class="gate-modal">
@@ -556,160 +527,49 @@ const el = (tag, attrs = {}, kids = []) => {
   return e;
 };
 
-// ---------- tooltip ----------
-function showTooltip(x, y, title, subtitle, rows) {
-  const tip = document.getElementById("tooltip");
-  tip.innerHTML = "";
-  tip.appendChild(el("div", { class: "tt-title", text: title }));
-  if (subtitle) tip.appendChild(el("div", { class: "tt-sub", text: subtitle }));
-  rows.forEach(r => {
-    tip.appendChild(el("div", { class: "tt-row" }, [
-      el("span", { class: "tt-label", text: r.label }),
-      el("span", { class: "tt-value", text: r.value }),
-    ]));
-  });
-  tip.hidden = false;
-  const pad = 14, vw = window.innerWidth, vh = window.innerHeight;
-  const rect = tip.getBoundingClientRect();
-  let left = x + pad, top = y + pad;
-  if (left + rect.width > vw - 8) left = x - rect.width - pad;
-  if (top + rect.height > vh - 8) top = y - rect.height - pad;
-  tip.style.left = Math.max(8, left) + "px";
-  tip.style.top = Math.max(8, top) + "px";
-}
-function hideTooltip() { document.getElementById("tooltip").hidden = true; }
-
-function wireHover(hitEl, markEl, onShow) {
-  const enter = (ev) => { markEl.classList.add("mark-hover"); onShow(ev.clientX, ev.clientY); };
-  const move = (ev) => onShow(ev.clientX, ev.clientY);
-  const leave = () => { markEl.classList.remove("mark-hover"); hideTooltip(); };
-  const focus = () => {
-    const r = hitEl.getBoundingClientRect();
-    markEl.classList.add("mark-hover");
-    onShow(r.left + r.width / 2, r.top);
-  };
-  hitEl.addEventListener("pointerenter", enter);
-  hitEl.addEventListener("pointermove", move);
-  hitEl.addEventListener("pointerleave", leave);
-  hitEl.addEventListener("focus", focus);
-  hitEl.addEventListener("blur", leave);
-}
-
-function niceStep(max, target) {
-  const raw = max / target;
-  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  const norm = raw / pow;
-  const step = norm >= 5 ? 5 : norm >= 2 ? 2 : 1;
-  return step * pow;
-}
-
-// ---------- charts ----------
+// ---------- breakout scanner ----------
 // Ranked-by-strength live feed, terminal-styled — replaces what used to be
 // a scatter plot. A single outlier far above the rest (a real, common
 // shape for this data) squashes a linear y-axis until everything else
 // reads as a flat line near zero; a ranked feed has no axis to squash.
-const SCAN_FEED_N = 14;
+const SCAN_FEED_N = 20;
+function scanFeedRows(scores) {
+  // Same >=3x cutoff the leaderboard's "Near" pill already uses — reusing
+  // an existing threshold rather than inventing a new one for this view.
+  return scores.filter(s => s.score >= 3).slice(0, SCAN_FEED_N);
+}
 function scanFeedSignature(rows) {
   return rows.map(s => `${s.video_id}:${s.score}`).join("|");
 }
-function scanFeed(scores, animate) {
-  // Same >=3x cutoff the leaderboard's "Near" pill already uses — reusing
-  // an existing threshold rather than inventing a new one for this view.
-  const rows = scores.filter(s => s.score >= 3).slice(0, SCAN_FEED_N);
-  const frag = document.createDocumentFragment();
+function scanFeedLine(s, hidden) {
+  const hit = s.is_outlier;
+  const tag = el("span", { class: "sf-tag " + (hit ? "hit" : "watch"), text: hit ? "BREAKOUT" : "WATCHING" });
+  const score = el("span", { class: "sf-score", text: s.score.toFixed(2) + "×" });
+  const title = el("span", { class: "sf-title", text: `"${s.title}" — ${s.channel}` });
+  const meta = el("span", { class: "sf-meta", text: `${s.age_days}d` });
+  if (s.momentum && s.momentum.direction !== "flat") {
+    const up = s.momentum.direction === "up";
+    meta.appendChild(el("span", { class: "sf-momentum " + (up ? "up" : "down"), text: up ? " ▲" : " ▼" }));
+  }
+  const attrs = { href: s.url, target: "_blank", rel: "noopener", class: "scanfeed-line" };
+  if (hidden) attrs["aria-hidden"] = "true";      // the duplicated half of the loop — real content isn't repeated for a11y
+  return el("a", attrs, [tag, score, title, meta]);
+}
+function scanFeed(rows) {
   if (!rows.length) {
+    const frag = document.createDocumentFragment();
     frag.appendChild(el("div", { class: "scanfeed-empty",
       text: "No signal — nothing is near the outlier threshold in the current selection." }));
     return frag;
   }
-  rows.forEach((s, i) => {
-    const hit = s.is_outlier;
-    const tag = el("span", { class: "sf-tag " + (hit ? "hit" : "watch"), text: hit ? "BREAKOUT" : "WATCHING" });
-    const score = el("span", { class: "sf-score", text: s.score.toFixed(2) + "×" });
-    const title = el("span", { class: "sf-title", text: `"${s.title}" — ${s.channel}` });
-    const meta = el("span", { class: "sf-meta", text: `${s.age_days}d` });
-    if (s.momentum && s.momentum.direction !== "flat") {
-      const up = s.momentum.direction === "up";
-      meta.appendChild(el("span", { class: "sf-momentum " + (up ? "up" : "down"), text: up ? " ▲" : " ▼" }));
-    }
-    const line = el("a", {
-      href: s.url, target: "_blank", rel: "noopener",
-      class: "scanfeed-line" + (animate ? "" : " no-anim"),
-    }, [tag, score, title, meta]);
-    if (animate) line.style.animationDelay = (i * 45) + "ms";
-    frag.appendChild(line);
-  });
-  frag.appendChild(el("div", { class: "scanfeed-line no-anim" }, [el("span", { class: "scanfeed-cursor" })]));
+  // Rendered twice back-to-back so the marquee's 0 -> -50% translate loops
+  // seamlessly — at the halfway point the visible content is identical to
+  // the start, so the reset is invisible. A plain fragment (not a wrapping
+  // div) since #scanfeed *is* .scanfeed-track already.
+  const frag = document.createDocumentFragment();
+  rows.forEach(s => frag.appendChild(scanFeedLine(s, false)));
+  rows.forEach(s => frag.appendChild(scanFeedLine(s, true)));
   return frag;
-}
-
-function distribution(scores, compact) {
-  const bands = [
-    { lo: 0, hi: 0.5, label: "0–0.5×" },
-    { lo: 0.5, hi: 1, label: "0.5–1×" },
-    { lo: 1, hi: 2, label: "1–2×" },
-    { lo: 2, hi: 3, label: "2–3×" },
-    { lo: 3, hi: 5, label: "3–5×" },
-    { lo: 5, hi: Infinity, label: "≥5×" },
-  ];
-  const counts = bands.map(b => scores.filter(s => s.score >= b.lo && s.score < b.hi).length);
-  const W = compact ? 340 : 620, H = compact ? 300 : 360;
-  const m = compact ? { l: 26, r: 8, t: 14, b: 38 } : { l: 40, r: 14, t: 16, b: 46 };
-  const fs = compact ? 9.5 : 11;
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const cMax = Math.max(1, ...counts);
-  // counts are always whole numbers — floor the step at 1 (niceStep can go
-  // sub-1 for a small cMax) and step by integer multiples, never by repeated
-  // float addition, so ticks can't drift into garbage like "0.6000000000001".
-  const yStep = Math.max(1, Math.round(niceStep(cMax, 4)));
-  const yTickMax = Math.ceil(cMax / yStep) * yStep;
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Score distribution bar chart" });
-
-  // Spectrum-analyzer treatment: a light->dark green fill (same "breakout"
-  // green as the scanner feed, tying the two charts together) plus a soft
-  // glow and a bright peak cap — same underlying single-hue bar chart, just
-  // lit up. Defs are per-render but harmless (SVG dedupes by id scope).
-  const gid = "eqgrad-" + (compact ? "c" : "d");
-  const fid = "eqglow-" + (compact ? "c" : "d");
-  const defs = el("defs", {}, [
-    el("linearGradient", { id: gid, x1: "0", y1: "0", x2: "0", y2: "1" }, [
-      el("stop", { offset: "0%", "stop-color": "#5eeba0" }),
-      el("stop", { offset: "100%", "stop-color": "#1f8f5c" }),
-    ]),
-    el("filter", { id: fid, x: "-40%", y: "-40%", width: "180%", height: "180%" }, [
-      el("feGaussianBlur", { stdDeviation: "3", result: "blur" }),
-      el("feMerge", {}, [el("feMergeNode", { in: "blur" }), el("feMergeNode", { in: "SourceGraphic" })]),
-    ]),
-  ]);
-  svg.appendChild(defs);
-
-  const Y = (v) => m.t + ih - (v / yTickMax) * ih;
-  for (let i = 0; i * yStep <= yTickMax + 1e-9; i++) {
-    const v = i * yStep;
-    svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
-    svg.appendChild(el("text", { x: m.l - 6, y: Y(v) + 4, "text-anchor": "end", "font-size": fs, fill: "var(--muted)", text: v }));
-  }
-  const band = iw / bands.length, bw = Math.min(compact ? 18 : 24, band - (compact ? 8 : 14));
-  counts.forEach((c, i) => {
-    const x = m.l + i * band + (band - bw) / 2, y = Y(c), h = m.t + ih - y;
-    const r = Math.min(4, bw / 2);
-    if (h > 0) {
-      const bar = el("rect", {
-        class: "eq-bar", x, y, width: bw, height: h, rx: r, ry: r,
-        fill: `url(#${gid})`, filter: `url(#${fid})`,
-      });
-      const peak = el("rect", { x, y, width: bw, height: Math.min(2, h), rx: r, ry: r, fill: "#baffdb" });
-      const hit = el("rect", { x, y, width: bw, height: h, fill: "transparent", class: "mark-hit", tabindex: "0", role: "img",
-        "aria-label": `${bands[i].label}: ${c} video${c===1?"":"s"}` });
-      wireHover(hit, bar, (px, py) => showTooltip(px, py, bands[i].label, null, [{ label: "Videos", value: String(c) }]));
-      svg.append(bar, peak, hit);
-      svg.appendChild(el("text", { x: x + bw / 2, y: y - 6, "text-anchor": "middle", "font-size": fs + 0.5, "font-weight": 600, fill: "var(--text-primary)", text: c }));
-    }
-    svg.appendChild(el("text", { x: m.l + i * band + band / 2, y: m.t + ih + 16, "text-anchor": "middle", "font-size": fs - 0.5, fill: "var(--muted)", text: bands[i].label }));
-  });
-  svg.appendChild(el("line", { x1: m.l, y1: m.t + ih, x2: m.l + iw, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
-  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": fs + 0.5, fill: "var(--text-secondary)", text: compact ? "score band" : "outlier score band (× channel baseline)" }));
-  return svg;
 }
 
 // ---------- KPIs ----------
@@ -1241,34 +1101,23 @@ function render(opts = {}) {
   renderKpis({ channels: s.channels, videos: s.videos, snapshots: s.snapshots, baselines: s.baselines, scored: scores.length, outliers }, !!opts.flashKpis);
   renderHero(sortedScores);
 
-  renderCharts(scores);
+  renderScanner(scores);
   renderLeaderboard(scores);
   renderChannels(d.channels, metric, scoredCount, topScore);
   renderInsights(d, scores, { outliers, metric });
 }
 
-// distribution() is its own viewBox spec at narrow widths rather than one
-// spec CSS-scaled down, so text stays legible on a phone. isCompact reads
-// the actual card width (not window width) since the same card renders
-// narrower even on desktop once grid2 goes to 2 columns.
-function isCompact() {
-  const container = document.getElementById("dist");
-  return container ? container.clientWidth < 480 : window.innerWidth < 480;
-}
-function renderCharts(scores) {
-  const compact = isCompact();
-  const rows = scores.filter(s => s.score >= 3).slice(0, SCAN_FEED_N);
+function renderScanner(scores) {
+  const rows = scanFeedRows(scores);
   const sig = scanFeedSignature(rows);
-  const animate = sig !== STATE.prevScanSignature;
-  document.getElementById("scanfeed").replaceChildren(scanFeed(scores, animate));
+  // Skip entirely, not just the animation, when unchanged — replaceChildren
+  // would restart the marquee's scroll position from the top, and the
+  // dashboard polls every 30s whether or not the underlying data actually
+  // changed (it usually hasn't; see the hourly refresh cadence).
+  if (sig === STATE.prevScanSignature) return;
+  document.getElementById("scanfeed").replaceChildren(scanFeed(rows));
   STATE.prevScanSignature = sig;
-  document.getElementById("dist").replaceChildren(distribution(scores, compact));
 }
-let resizeTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (STATE.currentScores) renderCharts(STATE.currentScores); }, 200);
-});
 
 // ---------- live / polling ----------
 function relTime(ms) {
