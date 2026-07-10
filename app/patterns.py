@@ -27,6 +27,7 @@ from app.models import Channel, OutlierScore, Transcript, Video
 _NUMBER_RE = re.compile(r"\d")
 _BRACKET_RE = re.compile(r"[\[(]")
 _WORD_RE = re.compile(r"[a-z']+")
+_SENTENCE_SPLIT_RE = re.compile(r"[.!?]+")
 
 PATTERN_CHECKS = [
     ("has_number", "contain a number"),
@@ -139,9 +140,13 @@ tell tells telling man guy guys yes talk talking sorry god
 async def trending_keywords(
     db: AsyncSession, method: str, niche: str | None = None, days: int = 7, limit: int = 15
 ) -> list[dict]:
-    """Words that show up across the most distinct recent-breakout
-    transcripts, stopwords filtered. Ranked by distinct-video count, not
-    raw frequency, so one verbose video can't dominate the list."""
+    """Two-word phrases ("clean code", "side hustle") that show up across
+    the most distinct recent-breakout transcripts, stopwords filtered.
+    Ranked by distinct-video count, not raw frequency, so one verbose video
+    can't dominate the list. Bigrams, not single words — "code" alone could
+    mean anything; "clean code" or "coding interview" actually says
+    something. Built from the filtered token stream in original order, so
+    only adjacent (non-stopword, non-stopword) pairs form a phrase."""
     cutoff = datetime.now(UTC) - timedelta(days=days)
     latest = (
         select(OutlierScore)
@@ -166,8 +171,19 @@ async def trending_keywords(
     for text in texts:
         if not text:
             continue
-        words = {w for w in _WORD_RE.findall(text.lower()) if len(w) > 2 and w not in STOPWORDS}
-        video_counts.update(words)
+        # Pair within each sentence from the *unfiltered* token stream, not
+        # across sentence boundaries and not from an already stopword-
+        # stripped list — either shortcut bridges words that were never
+        # actually adjacent ("funds are honestly" -> "funds honestly"; "...
+        # index funds. Index funds are..." -> "funds index" across the
+        # period), producing phrases nobody actually said.
+        bigrams = set()
+        for sentence in _SENTENCE_SPLIT_RE.split(text.lower()):
+            tokens = _WORD_RE.findall(sentence)
+            for a, b in zip(tokens, tokens[1:], strict=False):
+                if len(a) > 2 and len(b) > 2 and a not in STOPWORDS and b not in STOPWORDS:
+                    bigrams.add(f"{a} {b}")
+        video_counts.update(bigrams)
 
     return [
         {"term": term, "video_count": count}

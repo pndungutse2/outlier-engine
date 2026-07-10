@@ -143,10 +143,6 @@
   .insight-lines li { font-size: 13.5px; line-height: 1.55; margin-bottom: 6px; color: var(--text-secondary); }
   .insight-lines li b { color: var(--text-primary); font-weight: 600; }
   .pattern-empty { font-size: 13px; color: var(--muted); font-style: italic; }
-  #keyword-trends:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
-  .pattern-subhead { font-size: 11.5px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
-  .keyword-list { display: flex; flex-wrap: wrap; gap: 6px; }
 
   /* ---------- breakout scanner (terminal-style feed) ---------- */
   /* Deliberately dark in both light and dark page themes — a terminal
@@ -447,8 +443,7 @@
       <h2>What breakout content has in common</h2>
       <p class="note">Title traits and topics that show up more often in videos that broke out than in the scored
         corpus as a whole.</p>
-      <div id="title-patterns"></div>
-      <div id="keyword-trends"></div>
+      <div id="patterns-story"></div>
     </div>
 
     <div class="stack">
@@ -945,50 +940,93 @@ function renderInsights(d, scores, derived) {
 }
 
 // ---------- content pattern mining ----------
-// Only surface a pattern once it clears a real gap between breakout and
-// baseline rates — with small sample sizes most checks won't show anything
-// yet, and a wall of "no difference" lines would just be new noise.
+// Same storytelling approach as renderInsights: a lead sentence grounded
+// in the single strongest signal, a few supporting lines, deterministic
+// phrasing rotation via pickVariant — not a stat dump. Only surface a
+// title pattern once it clears a real gap from baseline; with small
+// sample sizes most checks won't show anything yet, and a wall of
+// "no difference" lines would just be new noise.
 const PATTERN_MIN_GAP = 0.05;
-function renderTitlePatterns(container, data) {
+function renderPatternsStory(container, titleData, keywordData) {
   container.innerHTML = "";
-  if (!data || data.sample_size === 0) {
+  const hasTitle = titleData && titleData.sample_size > 0;
+  const sigPatterns = hasTitle
+    ? titleData.patterns
+        .map(p => ({ ...p, gap: p.breakout_rate - p.baseline_rate }))
+        .filter(p => Math.abs(p.gap) >= PATTERN_MIN_GAP)
+        .sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))
+    : [];
+  const wordGapSignificant = hasTitle &&
+    Math.abs(titleData.avg_word_count_breakout - titleData.avg_word_count_baseline) >= 1;
+  const topKeywords = (keywordData || []).slice(0, 6);
+
+  if (!sigPatterns.length && !wordGapSignificant && !topKeywords.length) {
     container.appendChild(el("div", { class: "pattern-empty",
-      text: "Not enough scored videos yet to spot title patterns." }));
+      text: "Not enough data yet to spot patterns in breakout content." }));
     return;
   }
-  const lines = [];
-  data.patterns.forEach(p => {
-    if (Math.abs(p.breakout_rate - p.baseline_rate) < PATTERN_MIN_GAP) return;
-    lines.push(el("li", {}, [
-      el("b", { text: Math.round(p.breakout_rate * 100) + "%" }),
-      ` of breakout titles ${p.label} (vs ${Math.round(p.baseline_rate * 100)}% baseline)`,
-    ]));
-  });
-  if (Math.abs(data.avg_word_count_breakout - data.avg_word_count_baseline) >= 1) {
-    lines.push(el("li", {}, [
-      el("b", { text: data.avg_word_count_breakout + " words" }),
-      ` average length for breakouts (vs ${data.avg_word_count_baseline} baseline)`,
-    ]));
+
+  const seed = "pat" + (hasTitle ? titleData.sample_size + titleData.outlier_count : 0)
+    + topKeywords.map(k => k.term).join("|");
+
+  const lead = el("p", { class: "insight-lead" });
+  const leadPattern = sigPatterns[0];
+  if (leadPattern) {
+    const up = leadPattern.gap > 0;
+    const pct = Math.round(leadPattern.breakout_rate * 100), basePct = Math.round(leadPattern.baseline_rate * 100);
+    const variants = [
+      () => `Breakout titles are ${up ? "far more" : "notably less"} likely to <b>${leadPattern.label}</b> — <b>${pct}%</b> do, versus <b>${basePct}%</b> across everything else.`,
+      () => `One pattern stands out: <b>${pct}%</b> of breakout titles <b>${leadPattern.label}</b>, compared to just <b>${basePct}%</b> normally.`,
+      () => `A real signal here — breakout titles ${up ? "far more" : "much less"} often <b>${leadPattern.label}</b>: <b>${pct}%</b> vs <b>${basePct}%</b> baseline.`,
+    ];
+    lead.innerHTML = pickVariant(seed + leadPattern.key, variants)();
+  } else if (topKeywords.length) {
+    const variants = [
+      () => `This week's breakouts keep circling back to <b>${escapeHtml(topKeywords[0].term)}</b>.`,
+      () => `One theme keeps showing up in breakout videos right now: <b>${escapeHtml(topKeywords[0].term)}</b>.`,
+      () => `A recurring thread in this week's breakouts: <b>${escapeHtml(topKeywords[0].term)}</b>.`,
+    ];
+    lead.innerHTML = pickVariant(seed, variants)();
+  } else {
+    lead.textContent = "No strong title patterns yet — breakout titles look about the same as everything else so far.";
   }
-  if (!lines.length) {
-    container.appendChild(el("div", { class: "pattern-empty",
-      text: "No strong title patterns yet — breakout titles look about the same as everything else so far." }));
-    return;
-  }
-  container.appendChild(el("ul", { class: "insight-lines" }, lines));
-}
-function renderKeywordTrends(container, data) {
-  container.innerHTML = "";
-  // No "not enough data" message here, unlike title patterns — an empty
-  // section just doesn't render at all (see the #keyword-trends:not(:empty)
-  // CSS rule), since the card above it already says something either way.
-  if (!data || !data.length) return;
-  container.appendChild(el("div", { class: "pattern-subhead", text: "Trending topics in breakouts this week" }));
-  const list = el("div", { class: "keyword-list" });
-  data.forEach(k => {
-    list.appendChild(el("span", { class: "pill", text: `${k.term} · ${k.video_count} video${k.video_count === 1 ? "" : "s"}` }));
+  container.appendChild(lead);
+
+  const lines = el("ul", { class: "insight-lines" });
+  const push = (html) => { const li = el("li"); li.innerHTML = html; lines.appendChild(li); };
+
+  const secondaryPatterns = leadPattern ? sigPatterns.slice(1) : [];
+  secondaryPatterns.forEach(p => {
+    const up = p.gap > 0;
+    const pct = Math.round(p.breakout_rate * 100), basePct = Math.round(p.baseline_rate * 100);
+    const variants = [
+      () => `They're also ${up ? "more" : "less"} likely to <b>${p.label}</b> (<b>${pct}%</b> vs <b>${basePct}%</b> baseline).`,
+      () => `Also worth noting: <b>${pct}%</b> of breakouts <b>${p.label}</b> — ${up ? "up" : "down"} from <b>${basePct}%</b> normally.`,
+    ];
+    push(pickVariant(seed + p.key, variants)());
   });
-  container.appendChild(list);
+
+  if (wordGapSignificant) {
+    const longer = titleData.avg_word_count_breakout > titleData.avg_word_count_baseline;
+    const variants = [
+      () => `Breakout titles also run ${longer ? "longer" : "shorter"} — <b>${titleData.avg_word_count_breakout} words</b> on average, versus <b>${titleData.avg_word_count_baseline}</b> normally.`,
+      () => `Length matters too: breakouts average <b>${titleData.avg_word_count_breakout} words</b> per title (<b>${titleData.avg_word_count_baseline}</b> baseline).`,
+    ];
+    push(pickVariant(seed + "words", variants)());
+  }
+
+  const remainingKeywords = leadPattern ? topKeywords : topKeywords.slice(1);
+  if (remainingKeywords.length) {
+    const names = remainingKeywords.slice(0, 4).map(k => `<b>${escapeHtml(k.term)}</b>`).join(", ");
+    const variants = [
+      () => `What they're actually about: ${names} keep coming up across this week's breakouts.`,
+      () => `Recurring themes: ${names}.`,
+      () => `Dig into the topics and a few keep repeating: ${names}.`,
+    ];
+    push(pickVariant(seed + "kw", variants)());
+  }
+
+  if (lines.children.length) container.appendChild(lines);
 }
 
 // ---------- sortable tables ----------
@@ -1268,8 +1306,11 @@ function render(opts = {}) {
   renderLeaderboard(scores);
   renderChannels(d.channels, metric, scoredCount, topScore);
   renderInsights(d, scores, { outliers, metric });
-  renderTitlePatterns(document.getElementById("title-patterns"), (d.title_patterns || {})[method]);
-  renderKeywordTrends(document.getElementById("keyword-trends"), (d.keyword_trends || {})[method]);
+  renderPatternsStory(
+    document.getElementById("patterns-story"),
+    (d.title_patterns || {})[method],
+    (d.keyword_trends || {})[method]
+  );
 }
 
 function renderScanner(scores) {
