@@ -327,11 +327,14 @@ async def transcript_errors(db: AsyncSession = Depends(get_db), limit: int = 20)
 
 
 @router.get("/debug/yt-dlp")
-async def debug_yt_dlp():
+async def debug_yt_dlp(use_cookies: bool = True, player_client: str | None = None):
     """Temporary diagnostic for the yt-dlp/Deno n-challenge issue (see the
     Dockerfile and transcribe.py) — confirms whether Deno is actually on
     PATH and what yt-dlp's own format extraction returns for a real video,
-    without spending a full audio download (simulate=True)."""
+    without spending a full audio download (simulate=True). use_cookies and
+    player_client let you A/B the same request against the same container
+    to isolate which variable actually causes "Requested format is not
+    available" — e.g. ?use_cookies=false or ?player_client=web,mweb,android."""
     import shutil
     import subprocess
 
@@ -350,9 +353,11 @@ async def debug_yt_dlp():
 
     test_video_id = "49mGdWhDS2Y"
     ydl_opts = {"quiet": True, "no_warnings": True, "simulate": True, "skip_download": True}
-    cookiefile = transcribe_module._cookiefile_path()
+    cookiefile = transcribe_module._cookiefile_path() if use_cookies else None
     if cookiefile:
         ydl_opts["cookiefile"] = cookiefile
+    if player_client:
+        ydl_opts["extractor_args"] = {"youtube": {"player_client": player_client.split(",")}}
     extraction_result = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -372,6 +377,7 @@ async def debug_yt_dlp():
         "deno_version": deno_version,
         "yt_dlp_version": yt_dlp.version.__version__,
         "cookiefile_configured": cookiefile is not None,
+        "player_client": player_client,
         "extraction_test": extraction_result,
     }
 
