@@ -129,6 +129,10 @@ saying says take took taking look looking looks see seeing seen sees
 much many way ways going went thats theres youre ive dont didnt wasnt
 im hes shes weve theyre cant wont isnt arent whats gotta little bit kinda
 sorta pretty really super very quite huge big small good bad great nice
+can will may might shall must say says said saying use uses used using
+find finds found finding give gives given giving point points pointed
+pointing makes another either away behind people time let lets love
+tell tells telling man guy guys yes talk talking sorry god
 """.split())
 
 
