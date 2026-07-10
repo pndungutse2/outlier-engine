@@ -8,6 +8,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 
@@ -45,6 +46,19 @@ app = FastAPI(
     description="Baseline-relative anomaly detection on social engagement data.",
     version="0.1.0",
     lifespan=lifespan,
+)
+
+# Lets the marketing landing page (a separate domain) pull live stats
+# (channel/niche counts) from /api/dashboard client-side, so those numbers
+# never go stale in a static PHP file. /api/dashboard is already public,
+# unauthenticated, read-only data — CORS only affects whether a *browser*
+# lets JS on another origin read the response; it grants no server-side
+# access beyond what curl already has today.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://oie.onavani.com", "https://app.onavani.com"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
 )
 
 app.include_router(jobs_router)
