@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.api as api_module
 import app.transcribe as transcribe_module
 from app.admin_auth import require_admin
 from app.auth import ONLINE_THRESHOLD
@@ -348,6 +349,19 @@ async def transcript_errors(db: AsyncSession = Depends(get_db), limit: int = 20)
             for v, e, t in sample_rows
         ],
     }
+
+
+@router.post("/cache/keyword-trends/clear")
+async def clear_keyword_trends_cache():
+    """Evicts the in-process trending_keywords cache (KEYWORD_CACHE_TTL in
+    app/api.py — 6h per (method, niche) key). Real dashboard traffic warms
+    this cache continuously, so a stopword-list or ranking-logic change
+    otherwise sits behind however much of that 6h window is left on
+    whichever niches happened to already be cached — this forces every key
+    to recompute on its next request instead of waiting it out."""
+    cleared = len(api_module._keyword_cache)
+    api_module._keyword_cache.clear()
+    return {"cleared_keys": cleared}
 
 
 @router.get("/debug/yt-dlp")
