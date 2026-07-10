@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     # disabled; the captions-only tiers (1-2) still work without this.
     openai_api_key: str = ""
 
+    # Raw contents of a Netscape-format cookies.txt (export from a real,
+    # dedicated-for-this Google account logged into youtube.com — NOT your
+    # main account, to bound the blast radius if YouTube ever flags it).
+    # yt-dlp's audio download (tier 3, app/transcribe.py) gets blocked by
+    # YouTube's bot-check from Railway's datacenter IP without this. Empty =
+    # unauthenticated downloads, same as today.
+    yt_dlp_cookies: str = ""
+
     # Explainer paywall (app/billing.py). Empty secret key = billing
     # endpoints disabled, same graceful-degradation pattern as OpenAI/SMTP.
     stripe_secret_key: str = ""

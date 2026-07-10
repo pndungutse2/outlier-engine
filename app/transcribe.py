@@ -85,6 +85,26 @@ async def fetch_captions(video_id: str) -> tuple[str, str, str] | None:
         return None
 
 
+_cookiefile_path_cache: str | None = None
+
+
+def _cookiefile_path() -> str | None:
+    """Writes settings.yt_dlp_cookies (a cookies.txt file's raw content, from
+    a Railway env var) to disk once per process — yt-dlp's cookiefile option
+    needs an actual path, not the content itself. None (no cookies passed,
+    today's behavior) when unset. Not thread-safe against concurrent first
+    calls, but backfill_transcripts only ever processes one video at a time."""
+    global _cookiefile_path_cache
+    if not settings.yt_dlp_cookies:
+        return None
+    if _cookiefile_path_cache is None:
+        fd, path = tempfile.mkstemp(prefix="yt_cookies_", suffix=".txt")
+        with os.fdopen(fd, "w") as f:
+            f.write(settings.yt_dlp_cookies)
+        _cookiefile_path_cache = path
+    return _cookiefile_path_cache
+
+
 def _download_audio_sync(video_id: str) -> str:
     import yt_dlp
 
@@ -96,6 +116,9 @@ def _download_audio_sync(video_id: str) -> str:
         "no_warnings": True,
         "noplaylist": True,
     }
+    cookiefile = _cookiefile_path()
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
     files = os.listdir(tmp_dir)
