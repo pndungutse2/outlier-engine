@@ -29,6 +29,12 @@ _BRACKET_RE = re.compile(r"[\[(]")
 _WORD_RE = re.compile(r"[a-z']+")
 _SENTENCE_SPLIT_RE = re.compile(r"[.!?]+")
 
+# A phrase shared by only 1-2 videos isn't a trend, it's coincidence — it
+# only outranks everything else because the pool of candidate phrases in a
+# small/niche-mixed sample is thin. Requiring a real floor, not just top-N
+# by count, keeps a coincidental overlap from being promoted to "trending."
+MIN_KEYWORD_VIDEO_COUNT = 3
+
 PATTERN_CHECKS = [
     ("has_number", "contain a number"),
     ("has_question", "end in a question"),
@@ -144,10 +150,13 @@ async def trending_keywords(
     """Two-word phrases ("clean code", "side hustle") that show up across
     the most distinct recent-breakout transcripts, stopwords filtered.
     Ranked by distinct-video count, not raw frequency, so one verbose video
-    can't dominate the list. Bigrams, not single words — "code" alone could
-    mean anything; "clean code" or "coding interview" actually says
-    something. Built from the filtered token stream in original order, so
-    only adjacent (non-stopword, non-stopword) pairs form a phrase."""
+    can't dominate the list, and floored at MIN_KEYWORD_VIDEO_COUNT so a
+    phrase only two videos happen to share doesn't get promoted just for
+    outranking an even thinner field. Bigrams, not single words — "code"
+    alone could mean anything; "clean code" or "coding interview" actually
+    says something. Built from the filtered token stream in original
+    order, so only adjacent (non-stopword, non-stopword) pairs form a
+    phrase."""
     cutoff = datetime.now(UTC) - timedelta(days=days)
     latest = (
         select(OutlierScore)
@@ -188,5 +197,6 @@ async def trending_keywords(
 
     return [
         {"term": term, "video_count": count}
-        for term, count in video_counts.most_common(limit)
-    ]
+        for term, count in video_counts.most_common()
+        if count >= MIN_KEYWORD_VIDEO_COUNT
+    ][:limit]

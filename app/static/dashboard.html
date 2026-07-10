@@ -947,8 +947,17 @@ function renderInsights(d, scores, derived) {
 // sample sizes most checks won't show anything yet, and a wall of
 // "no difference" lines would just be new noise.
 const PATTERN_MIN_GAP = 0.05;
-function renderPatternsStory(container, titleData, keywordData) {
+function renderPatternsStory(container, titleData, keywordData, niche) {
   container.innerHTML = "";
+  // Pooling every niche together can't produce a coherent story — a
+  // finance breakout and a military-history breakout share no real topic,
+  // so "trending" phrases across all of them are just incidental overlap,
+  // not a signal. This only makes sense scoped to one niche.
+  if (!niche) {
+    container.appendChild(el("div", { class: "pattern-empty",
+      text: "Pick a niche above to see what its breakout content has in common — patterns don't mean much pooled across every niche at once." }));
+    return;
+  }
   const hasTitle = titleData && titleData.sample_size > 0;
   const sigPatterns = hasTitle
     ? titleData.patterns
@@ -1309,7 +1318,8 @@ function render(opts = {}) {
   renderPatternsStory(
     document.getElementById("patterns-story"),
     (d.title_patterns || {})[method],
-    (d.keyword_trends || {})[method]
+    (d.keyword_trends || {})[method],
+    d.niche
   );
 }
 
