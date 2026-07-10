@@ -9,6 +9,8 @@ services:
     environment:
       APP_ENV: development
       DATABASE_URL: postgresql+asyncpg://outlier:outlier@db:5432/outlier
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: localtest
     volumes:
       # Hot reload: edit code on Windows, container picks it up.
       - ./app:/app/app

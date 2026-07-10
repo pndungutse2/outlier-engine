@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.transcribe as transcribe_module
 from app.admin_auth import require_admin
 from app.auth import ONLINE_THRESHOLD
 from app.db import get_db
@@ -322,6 +323,56 @@ async def transcript_errors(db: AsyncSession = Depends(get_db), limit: int = 20)
             }
             for v, e, t in sample_rows
         ],
+    }
+
+
+@router.get("/debug/yt-dlp")
+async def debug_yt_dlp():
+    """Temporary diagnostic for the yt-dlp/Deno n-challenge issue (see the
+    Dockerfile and transcribe.py) — confirms whether Deno is actually on
+    PATH and what yt-dlp's own format extraction returns for a real video,
+    without spending a full audio download (simulate=True)."""
+    import shutil
+    import subprocess
+
+    import yt_dlp
+
+    deno_path = shutil.which("deno")
+    deno_version = None
+    if deno_path:
+        try:
+            result = subprocess.run(
+                ["deno", "--version"], capture_output=True, text=True, timeout=5
+            )
+            deno_version = result.stdout.strip().split("\n")[0]
+        except Exception as e:
+            deno_version = f"error running deno --version: {e!r}"
+
+    test_video_id = "49mGdWhDS2Y"
+    ydl_opts = {"quiet": True, "no_warnings": True, "simulate": True, "skip_download": True}
+    cookiefile = transcribe_module._cookiefile_path()
+    if cookiefile:
+        ydl_opts["cookiefile"] = cookiefile
+    extraction_result = None
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(
+                f"https://www.youtube.com/watch?v={test_video_id}", download=False
+            )
+            formats = info.get("formats", [])
+            extraction_result = {
+                "format_count": len(formats),
+                "sample_format_ids": [f.get("format_id") for f in formats[:8]],
+            }
+    except Exception as e:
+        extraction_result = {"error": repr(e)[:500]}
+
+    return {
+        "deno_path": deno_path,
+        "deno_version": deno_version,
+        "yt_dlp_version": yt_dlp.version.__version__,
+        "cookiefile_configured": cookiefile is not None,
+        "extraction_test": extraction_result,
     }
 
 

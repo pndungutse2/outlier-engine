@@ -21,6 +21,7 @@ watch via /settings, not a hard blocker.
 import asyncio
 import logging
 import os
+import random
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -115,13 +116,6 @@ def _download_audio_sync(video_id: str) -> str:
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
-        # backfill_transcripts processes candidates one at a time, so this
-        # paces out consecutive videos' downloads instead of firing them
-        # back-to-back — a burst of ~20 rapid automated requests is exactly
-        # the pattern that got the cookies account's session flagged/logged
-        # out once already (see the yt_dlp_cookies rollout in transcribe.py).
-        "sleep_interval": 3,
-        "max_sleep_interval": 8,
     }
     cookiefile = _cookiefile_path()
     if cookiefile:
@@ -266,7 +260,17 @@ async def backfill_transcripts(
     by_status: dict[str, int] = {}
     by_source: dict[str, int] = {}
     errored = 0
-    for video_id in video_ids:
+    for i, video_id in enumerate(video_ids):
+        if i > 0:
+            # yt-dlp's own sleep_interval/max_sleep_interval only pace
+            # items within a single multi-URL invocation — never applicable
+            # here, since _download_audio_sync gets a fresh YoutubeDL() per
+            # video (always "item 1 of 1" from yt-dlp's perspective). Real
+            # pacing has to happen at this loop level instead: without it,
+            # a full batch fires back-to-back, which is the exact bot-like
+            # burst pattern that got the cookies account's session
+            # flagged/logged out once already.
+            await asyncio.sleep(random.uniform(3, 8))
         transcript = await _ensure_transcript_safe(db, video_id)
         if transcript is None:
             errored += 1
