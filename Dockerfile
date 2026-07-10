@@ -4,6 +4,18 @@ FROM python:3.12-slim
 # uv: same tool you use locally on Windows, same lockfile, same result.
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
+# Deno: yt-dlp's tier 3 (app/transcribe.py) needs an external JS runtime to
+# solve YouTube's "n" signature challenge — without one, YouTube silently
+# narrows the available formats and yt-dlp fails with "Requested format is
+# not available" even on a plain bestaudio/best selector. Deno is yt-dlp's
+# default, auto-detected runtime (no extra yt-dlp config needed) as long as
+# it's on PATH.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
+ENV PATH="/usr/local/bin:${PATH}"
+
 WORKDIR /app
 
 ENV UV_COMPILE_BYTECODE=1 \
