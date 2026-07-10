@@ -289,6 +289,42 @@ async def transcript_stats(db: AsyncSession = Depends(get_db)):
     }
 
 
+@router.get("/transcripts/errors")
+async def transcript_errors(db: AsyncSession = Depends(get_db), limit: int = 20):
+    """Diagnostic view over status="failed" rows — grouped error message
+    counts (do failures share one root cause, e.g. Whisper/yt-dlp being
+    blocked from Railway's IP?) plus a recency-ordered sample with video
+    ids, for deciding whether transcription_enabled is safe to flip on."""
+    counts_stmt = (
+        select(Transcript.error, func.count())
+        .where(Transcript.status == "failed")
+        .group_by(Transcript.error)
+        .order_by(func.count().desc())
+    )
+    error_counts = (await db.execute(counts_stmt)).all()
+
+    sample_stmt = (
+        select(Transcript.video_id, Transcript.error, Transcript.fetched_at)
+        .where(Transcript.status == "failed")
+        .order_by(Transcript.fetched_at.desc())
+        .limit(limit)
+    )
+    sample_rows = (await db.execute(sample_stmt)).all()
+
+    return {
+        "error_counts": [{"error": e, "count": c} for e, c in error_counts],
+        "sample": [
+            {
+                "video_id": v,
+                "error": e,
+                "url": f"https://youtube.com/watch?v={v}",
+                "fetched_at": t.isoformat() if t else None,
+            }
+            for v, e, t in sample_rows
+        ],
+    }
+
+
 @router.get("/transcripts/{video_id}")
 async def transcript_detail(video_id: str, db: AsyncSession = Depends(get_db)):
     """One video's raw transcript row — mainly for debugging a status="failed"
