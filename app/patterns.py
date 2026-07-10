@@ -118,6 +118,17 @@ up very was wasn't we we'd we'll we're we've were weren't what what's when
 when's where where's which while who who's whom why why's with won't would
 wouldn't you you'd you'll you're you've your yours yourself yourselves
 like get got going go really know think one two also want new
+""".split()) | frozenset("""
+gonna wanna gotta alright yeah yep yup okay ok oh um uh well right now
+back first second last next still even every everybody everyone
+everything someone something somewhere anybody anyone anything anywhere
+nobody nothing always never ever sometimes often usually actually
+basically literally kind sort stuff thing things lot maybe probably
+guess mean means meant come came coming put made make making said
+saying says take took taking look looking looks see seeing seen sees
+much many way ways going went thats theres youre ive dont didnt wasnt
+im hes shes weve theyre cant wont isnt arent whats gotta little bit kinda
+sorta pretty really super very quite huge big small good bad great nice
 """.split())
 
 
