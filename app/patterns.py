@@ -18,7 +18,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -145,7 +145,12 @@ years month months old clears throat
 
 
 async def trending_keywords(
-    db: AsyncSession, method: str, niche: str | None = None, days: int = 7, limit: int = 15
+    db: AsyncSession,
+    method: str,
+    niche: str | None = None,
+    days: int = 7,
+    days_end: int = 0,
+    limit: int = 15,
 ) -> list[dict]:
     """Two-word phrases ("clean code", "side hustle") that show up across
     the most distinct recent-breakout transcripts, stopwords filtered.
@@ -156,8 +161,16 @@ async def trending_keywords(
     alone could mean anything; "clean code" or "coding interview" actually
     says something. Built from the filtered token stream in original
     order, so only adjacent (non-stopword, non-stopword) pairs form a
-    phrase."""
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+    phrase.
+
+    days/days_end bound the window as [now - days, now - days_end) — the
+    defaults (7, 0) give "the trailing week"; (14, 7) gives "the week
+    before that," letting a caller compare two periods (see
+    app/digest.py's niche_mood, which needs this-week-vs-last-week)
+    without a different query shape."""
+    now = datetime.now(UTC)
+    window_start = now - timedelta(days=days)
+    window_end = now - timedelta(days=days_end)
     latest = (
         select(OutlierScore)
         .distinct(OutlierScore.video_id)
@@ -171,7 +184,11 @@ async def trending_keywords(
         .join(score, score.video_id == Transcript.video_id)
         .join(Video, Video.id == Transcript.video_id)
         .join(Channel, Channel.id == Video.channel_id)
-        .where(Transcript.status == "ok", score.scored_at >= cutoff)
+        .where(
+            Transcript.status == "ok",
+            score.scored_at >= window_start,
+            score.scored_at < window_end,
+        )
     )
     if niche is not None:
         stmt = stmt.where(Channel.niche == niche)
@@ -200,3 +217,30 @@ async def trending_keywords(
         for term, count in video_counts.most_common()
         if count >= MIN_KEYWORD_VIDEO_COUNT
     ][:limit]
+
+
+async def niche_score_benchmark(
+    db: AsyncSession, method: str, niche: str, days: int = 30
+) -> float | None:
+    """Median score among this niche's real outliers over the trailing
+    window — "a typical breakout here is 9x" context for a headline
+    number, so 189x reads as "21x a typical breakout" instead of a bare,
+    incomparable figure. Median over a percentile like p75/p90 on purpose:
+    simpler to state and defend than picking a percentile that happens to
+    make a good sentence. None when the niche has no outliers in the
+    window (small/quiet niche) — the caller must degrade gracefully
+    rather than fabricate a comparison."""
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    stmt = (
+        select(func.percentile_cont(0.5).within_group(OutlierScore.score))
+        .select_from(OutlierScore)
+        .join(Video, Video.id == OutlierScore.video_id)
+        .join(Channel, Channel.id == Video.channel_id)
+        .where(
+            OutlierScore.method == method,
+            OutlierScore.is_outlier.is_(True),
+            OutlierScore.scored_at >= cutoff,
+            Channel.niche == niche,
+        )
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()

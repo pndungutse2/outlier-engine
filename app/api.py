@@ -49,7 +49,13 @@ from app.billing import (
 )
 from app.config import settings
 from app.db import get_db
-from app.digest import _niche_title, narrate_insights, narrate_patterns, render_state_page
+from app.digest import (
+    _niche_title,
+    narrate_insights,
+    narrate_patterns,
+    niche_mood,
+    render_state_page,
+)
 from app.explain import explain_video
 from app.models import (
     Channel,
@@ -61,7 +67,7 @@ from app.models import (
     Video,
 )
 from app.notify import notify_new_subscriber, send_login_link
-from app.patterns import title_pattern_stats, trending_keywords
+from app.patterns import niche_score_benchmark, title_pattern_stats, trending_keywords
 from app.scoring import OUTLIER_THRESHOLD
 from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
@@ -455,10 +461,14 @@ async def state_page(niche: str, db: AsyncSession = Depends(get_db)):
     data = await _get_dashboard_data(db, niche)
     if niche not in data["niches"]:
         raise HTTPException(404, f"no tracked niche {niche!r}")
-    insights = narrate_insights(data)
+    method = "velocity_v1"
+    benchmark = await niche_score_benchmark(db, method, niche)
+    mood = await niche_mood(db, method, niche)
+    insights = narrate_insights(data, benchmark, method)
     patterns = narrate_patterns(
-        data.get("title_patterns", {}).get("velocity_v1"),
-        data.get("keyword_trends", {}).get("velocity_v1"),
+        data.get("title_patterns", {}).get(method),
+        data.get("keyword_trends", {}).get(method),
+        mood,
     )
     return render_state_page(niche, data, insights, patterns)
 

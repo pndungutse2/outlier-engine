@@ -11,8 +11,23 @@ Keep this in sync with dashboard.html's renderInsights/renderPatternsStory
 by hand — there's no shared source between the JS and this Python port.
 """
 
+import asyncio
 import html
+import logging
 import re
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models import NicheMoodInsight
+from app.patterns import trending_keywords
+
+logger = logging.getLogger("uvicorn.error")
 
 PATTERN_MIN_GAP = 0.05
 
@@ -28,130 +43,148 @@ def pick_variant(seed: str, options: list):
     return options[h % len(options)]
 
 
-def narrate_insights(data: dict, method: str = "velocity_v1") -> dict:
-    """Python port of renderInsights (dashboard.html). Returns
-    {lead: str, lines: [str]} — already-safe HTML strings (title/channel
-    escaped), ready to drop into a page template."""
+def _rarity_phrase(ratio: float) -> str:
+    """How the top score compares to this niche's typical breakout,
+    turned into a sentence fragment — the magnitude that decides whether
+    "extraordinary" is an honest word or an overclaim."""
+    if ratio >= 5:
+        return (
+            "This is the kind of outlier that shows up a few times a season, "
+            "not a few times a week."
+        )
+    if ratio >= 2:
+        return "That's a real standout, not just a good day."
+    return "A solid breakout for this niche."
+
+
+def narrate_insights(
+    data: dict, benchmark: float | None, method: str = "velocity_v1"
+) -> dict:
+    """Returns {hook, lead, breadth, med_age}. hook is a short, one-line
+    sentence built around the top video's actual number (not a generic
+    frame like "the video everyone's talking about"); lead is the fuller
+    grounded paragraph, including — when benchmark is available — a
+    comparison against this niche's own typical breakout, so "189x" reads
+    as "21x a typical breakout" instead of a bare, incomparable figure;
+    breadth explains the lead's context (how crowded the field is, why,
+    what that means) rather than competing with it for the reader's
+    attention. All values are already-safe HTML strings."""
     scores = [s for s in data["scores"] if s["method"] == method]
     if not scores:
         return {
-            "lead": "Nothing's breaking out in this niche right now — check back soon.",
-            "lines": [],
+            "hook": "Nothing's breaking out here right now.",
+            "lead": "Check back soon — this niche is still quiet.",
+            "breadth": "",
+            "med_age": 0,
         }
 
     sorted_scores = sorted(scores, key=lambda s: s["score"], reverse=True)
     top = sorted_scores[0]
-    outliers = sum(1 for s in scores if s["is_outlier"])
-    near = sum(1 for s in scores if s["score"] >= 3 and not s["is_outlier"])
+    outliers = [s for s in scores if s["is_outlier"]]
+    near = [s for s in scores if s["score"] >= 3 and not s["is_outlier"]]
     ages = sorted(s["age_days"] for s in scores)
     med_age = ages[len(ages) // 2] if ages else 0
-    channels_n = data["stats"]["channels"]
 
     title_link = (
         f'<a href="{html.escape(top["url"])}" target="_blank" rel="noopener">'
-        f'<b>"{html.escape(top["title"])}"</b></a>'
+        f'"{html.escape(top["title"])}"</a>'
     )
     channel = html.escape(top["channel"])
+    niche = data.get("niche") or ""
 
-    if top["is_outlier"]:
-        mult = f"{top['score']:.0f}"
-        variants = [
-            lambda: f"Right now, the biggest story is {title_link} on <b>{channel}</b>'s "
-            f"channel — it's pulling in <b>{mult}× more</b> than that channel normally "
-            f"gets. That's not just a good video. That's a breakout.",
-            lambda: f"<b>{channel}</b> usually doesn't see numbers like this. {title_link} "
-            f"is currently running at <b>{mult}×</b> their normal pace — a genuine breakout.",
-            lambda: f"Something's happening on <b>{channel}</b>'s channel: {title_link} is "
-            f"outperforming their usual numbers by <b>{mult}×</b>. That's the kind of "
-            f"spike worth paying attention to.",
-            lambda: f"The video everyone's talking about right now: {title_link} on "
-            f"<b>{channel}</b>. It's at <b>{mult}×</b> that channel's normal pace — a "
-            f"real breakout, not just a lucky day.",
-        ]
-        lead = pick_variant(top["video_id"] + mult, variants)()
-    else:
+    if not top["is_outlier"]:
         mult = f"{top['score']:.1f}"
-        variants = [
-            lambda: f"The closest thing to a breakout right now is {title_link} on "
-            f"<b>{channel}</b>'s channel, at <b>{mult}×</b> its usual pace — not quite "
-            f"there yet, but worth watching.",
-            lambda: f"{title_link} on <b>{channel}</b> is running hotter than usual — "
-            f"<b>{mult}×</b> their normal pace — though it hasn't fully broken out yet.",
-            lambda: f"Keep an eye on {title_link} from <b>{channel}</b>: it's at "
-            f"<b>{mult}×</b> normal right now, edging toward a real breakout.",
-        ]
-        lead = pick_variant(top["video_id"] + mult, variants)()
+        hook = (
+            f"The closest thing to a breakout here right now is running at "
+            f"<b>{mult}×</b> normal."
+        )
+        lead = (
+            f"{title_link} on <b>{channel}</b> is running hotter than usual — "
+            f"<b>{mult}×</b> its own normal pace — though it hasn't fully broken out yet."
+        )
+        return {"hook": hook, "lead": lead, "breadth": "", "med_age": med_age}
 
-    lines = []
-    if outliers > 1:
+    mult = f"{top['score']:.0f}"
+    hook_variants = [
+        lambda: f"A video on <b>{channel}</b> is moving <b>{mult} times</b> faster than "
+        f"that channel ever does.",
+        lambda: f"Something on <b>{channel}</b> just went <b>{mult}×</b> its own normal pace.",
+        lambda: f"<b>{mult}×</b> normal, on a channel that doesn't usually see numbers "
+        f"like this — that's today's story.",
+    ]
+    hook = pick_variant(top["video_id"] + mult, hook_variants)()
+
+    scale_sentence = ""
+    if benchmark and benchmark > 0:
+        ratio = top["score"] / benchmark
+        bench_str = f"{benchmark:.0f}" if benchmark >= 10 else f"{benchmark:.1f}"
+        scale_sentence = (
+            f" For scale: a typical breakout in this niche is <b>{bench_str}×</b>. "
+            f"{_rarity_phrase(ratio)}"
+        )
+
+    explained = top.get("explanation_status") == "ok"
+    why_text = "read the AI explanation" if explained else "why is this breaking out?"
+    why_link = f'<a href="/dashboard?niche={niche}">{why_text} →</a>'
+
+    lead_variants = [
+        lambda: f"That's the story right now: {title_link} from <b>{channel}</b> is "
+        f"currently pulling views at <b>{mult}×</b> its own baseline.{scale_sentence} {why_link}",
+        lambda: f"{title_link} on <b>{channel}</b> is pulling in views at <b>{mult}×</b> "
+        f"that channel's normal pace right now.{scale_sentence} {why_link}",
+    ]
+    lead = pick_variant(top["video_id"] + mult + "lead", lead_variants)()
+
+    breadth = ""
+    n_out = len(outliers) - 1  # excluding the featured video itself
+    n_near = len(near)
+    if n_out > 0:
         day_word = "day" if med_age == 1 else "days"
-        variants = [
-            lambda: f"It's not the only one — <b>{outliers:,}</b> videos across the "
-            f"channels we track are breaking out the same way right now, each "
-            f"performing far beyond what's normal for its own channel. The typical "
-            f"breakout right now is about <b>{med_age} {day_word}</b> old.",
-            lambda: f"<b>{outliers:,}</b> other videos are having the same kind of moment "
-            f"right now — each one far outpacing what's normal for its channel. Most "
-            f"of today's breakouts are around <b>{med_age} {day_word}</b> old.",
-            lambda: f"This kind of spike is happening a lot right now: <b>{outliers:,}</b> "
-            f"videos total are breaking out across the channels we track, typically "
-            f"about <b>{med_age} {day_word}</b> in.",
+        heat = "The niche is unusually hot." if n_out >= 6 else "It's not the only one."
+        near_clause = (
+            f", with another <b>{n_near:,}</b> trending toward breakout territory" if n_near else ""
+        )
+        breadth_variants = [
+            lambda: f"{heat} Beyond the leader, <b>{n_out:,}</b> other videos across our "
+            f"tracked channels are outperforming their own baselines right now{near_clause}. "
+            f"That's a crowded field — and the age data explains it: today's median "
+            f"breakout is about <b>{med_age} {day_word}</b> old, which means most of "
+            f"these aren't day-one explosions but slow burns the algorithm keeps "
+            f"re-feeding. The practical read: a video that starts quietly here isn't "
+            f"dead for two weeks.",
         ]
-        lines.append(pick_variant(f"out{outliers}{med_age}", variants)())
-    if near > 0:
-        video_word = "video" if near == 1 else "videos"
-        verb_word = "is" if near == 1 else "are"
-        variants = [
-            lambda: f"Another <b>{near:,}</b> {video_word} {verb_word} heating up and "
-            f"could cross into breakout territory soon.",
-            lambda: f"<b>{near:,}</b> more {verb_word} climbing fast and might break "
-            f"out next.",
-            lambda: f"Worth watching: <b>{near:,}</b> additional {video_word} {verb_word} "
-            f"trending toward a breakout.",
-        ]
-        lines.append(pick_variant(f"near{near}", variants)())
-    ch_word = "channel" if channels_n == 1 else "channels"
-    variants = [
-        lambda: f"We're continuously scoring <b>{channels_n:,}</b> {ch_word}, so nothing "
-        f"breaks out without you hearing about it.",
-        lambda: f"Across <b>{channels_n:,}</b> {ch_word} under continuous watch, "
-        f"breakouts don't slip past unnoticed.",
-        lambda: f"<b>{channels_n:,}</b> {ch_word}, scored continuously — so you're "
-        f"always the first to know.",
-    ]
-    lines.append(pick_variant(f"ch{channels_n}", variants)())
+        breadth = pick_variant(f"breadth{n_out}{n_near}{med_age}", breadth_variants)()
+    elif n_near > 0:
+        verb = "is" if n_near == 1 else "are"
+        breadth = (
+            f"<b>{n_near:,}</b> more {verb} trending toward breakout territory, but "
+            f"nothing else has broken out yet — this is a genuinely rare moment for the niche."
+        )
 
-    return {"lead": lead, "lines": lines}
+    return {"hook": hook, "lead": lead, "breadth": breadth, "med_age": med_age}
 
 
-def _secondary_pattern_line(seed: str, p: dict) -> str:
-    """A single non-lead pattern's supporting line. Pulled out of
-    narrate_patterns' loop rather than building the variant lambdas inline
-    there — each lambda only reads up/pct/base_pct/label at call time, not
-    definition time, so closing over a *loop* variable is fragile even when
-    (as here) every lambda happens to get invoked before the next
-    iteration reassigns it. A real function per call sidesteps the
-    footgun entirely instead of relying on that ordering."""
-    up = p["gap"] > 0
-    pct = round(p["breakout_rate"] * 100)
-    base_pct = round(p["baseline_rate"] * 100)
-    label = p["label"]
-    variants = [
-        lambda: f"They're also {'more' if up else 'less'} likely to <b>{label}</b> "
-        f"(<b>{pct}%</b> vs <b>{base_pct}%</b> baseline).",
-        lambda: f"Also worth noting: <b>{pct}%</b> of breakouts <b>{label}</b> — "
-        f"{'up' if up else 'down'} from <b>{base_pct}%</b> normally.",
-    ]
-    return pick_variant(seed + p["key"], variants)()
+def _magnitude_word(gap_points: float) -> str:
+    """Calibrates language to actual effect size — a 6-point lift and a
+    40-point lift shouldn't read with the same confidence. Overclaiming a
+    modest difference once costs the reader's trust for every report
+    after it."""
+    if gap_points >= 20:
+        return "striking"
+    if gap_points >= 10:
+        return "notable"
+    return "modest but consistent"
 
 
-def narrate_patterns(title_patterns: dict | None, keyword_trends: list | None) -> dict | None:
-    """Python port of renderPatternsStory's core narrative (dashboard.html),
-    minus the niche-gate — the caller only ever invokes this for one
-    already-selected niche, so pooling isn't a concern here the way it is
-    for the dashboard's "all niches" default view. Returns None when
-    nothing clears the significance bar, mirroring the JS empty state, so
-    the page can skip the section entirely rather than force empty prose."""
+def narrate_patterns(
+    title_patterns: dict | None, keyword_trends: list | None, mood: str | None
+) -> dict | None:
+    """Returns {"text": str, "sig_pattern_count": int} — title-pattern gaps
+    and trending topics woven into one flowing paragraph, magnitude-
+    calibrated, plus the mood sentence when available. sig_pattern_count
+    lets the caller pick the closing action line without re-deriving
+    significance. None when there's nothing to say, mirroring the
+    dashboard's own empty state."""
     has_title = bool(title_patterns) and title_patterns.get("sample_size", 0) > 0
     sig_patterns = []
     if has_title:
@@ -161,82 +194,76 @@ def narrate_patterns(title_patterns: dict | None, keyword_trends: list | None) -
                 sig_patterns.append({**p, "gap": gap})
         sig_patterns.sort(key=lambda p: abs(p["gap"]), reverse=True)
 
-    word_gap_significant = has_title and abs(
-        title_patterns["avg_word_count_breakout"] - title_patterns["avg_word_count_baseline"]
-    ) >= 1
-
     top_keywords = (keyword_trends or [])[:6]
 
-    if not sig_patterns and not word_gap_significant and not top_keywords:
+    if not sig_patterns and not top_keywords:
         return None
 
-    seed = "pat" + str(
-        title_patterns["sample_size"] + title_patterns["outlier_count"] if has_title else 0
-    ) + "|".join(k["term"] for k in top_keywords)
-
-    lead_pattern = sig_patterns[0] if sig_patterns else None
-    if lead_pattern:
-        up = lead_pattern["gap"] > 0
-        pct = round(lead_pattern["breakout_rate"] * 100)
-        base_pct = round(lead_pattern["baseline_rate"] * 100)
-        label = lead_pattern["label"]
-        variants = [
-            lambda: f"Breakout titles are {'far more' if up else 'notably less'} likely "
-            f"to <b>{label}</b> — <b>{pct}%</b> do, versus <b>{base_pct}%</b> across "
-            f"everything else.",
-            lambda: f"One pattern stands out: <b>{pct}%</b> of breakout titles "
-            f"<b>{label}</b>, compared to just <b>{base_pct}%</b> normally.",
-            lambda: f"A real signal here — breakout titles "
-            f"{'far more' if up else 'much less'} often <b>{label}</b>: <b>{pct}%</b> "
-            f"vs <b>{base_pct}%</b> baseline.",
-        ]
-        lead = pick_variant(seed + lead_pattern["key"], variants)()
-    elif top_keywords:
-        term = html.escape(top_keywords[0]["term"])
-        variants = [
-            lambda: f"This week's breakouts keep circling back to <b>{term}</b>.",
-            lambda: f"One theme keeps showing up in breakout videos right now: "
-            f"<b>{term}</b>.",
-            lambda: f"A recurring thread in this week's breakouts: <b>{term}</b>.",
-        ]
-        lead = pick_variant(seed, variants)()
-    else:
-        lead = (
-            "No strong title patterns yet — breakout titles look about the same as "
-            "everything else so far."
+    parts = []
+    if sig_patterns:
+        featured = sig_patterns[:3]
+        phrases = []
+        for p in featured:
+            up = p["gap"] > 0
+            pct = round(p["breakout_rate"] * 100)
+            base_pct = round(p["baseline_rate"] * 100)
+            if up:
+                phrases.append(
+                    f"{p['label']} {pct}% of the time versus {base_pct}% for everything else"
+                )
+            else:
+                phrases.append(
+                    f"{p['label']} only {pct}% of the time, against {base_pct}% baseline"
+                )
+        magnitude = _magnitude_word(max(abs(p["gap"]) for p in featured) * 100)
+        joined = "; and " .join(phrases) if len(phrases) > 1 else phrases[0]
+        stacked = ""
+        if len(featured) >= 2 and sum(1 for p in featured if p["gap"] > 0) >= 2:
+            stacked = (
+                " Neither is a magic trick on its own — but stacked, they suggest "
+                "specificity is being rewarded."
+            )
+        parts.append(
+            f"What the winners have in common this week: the pattern here is "
+            f"<b>{magnitude}</b> — breakout titles {joined}.{stacked}"
         )
 
-    lines = []
-    secondary_patterns = sig_patterns[1:] if lead_pattern else []
-    for p in secondary_patterns:
-        lines.append(_secondary_pattern_line(seed, p))
-
-    if word_gap_significant:
-        longer = (
-            title_patterns["avg_word_count_breakout"] > title_patterns["avg_word_count_baseline"]
+    if top_keywords:
+        names = ", ".join(html.escape(k["term"]) for k in top_keywords[:4])
+        mood_sentence = f" {mood}" if mood else ""
+        parts.append(
+            f"The conversation itself has a clear center of gravity: <b>{names}</b> "
+            f"keep surfacing across this week's breakout transcripts.{mood_sentence}"
         )
-        bwc = title_patterns["avg_word_count_breakout"]
-        bwb = title_patterns["avg_word_count_baseline"]
-        variants = [
-            lambda: f"Breakout titles also run {'longer' if longer else 'shorter'} — "
-            f"<b>{bwc} words</b> on average, versus <b>{bwb}</b> normally.",
-            lambda: f"Length matters too: breakouts average <b>{bwc} words</b> per "
-            f"title (<b>{bwb}</b> baseline).",
-        ]
-        lines.append(pick_variant(seed + "words", variants)())
 
-    remaining_keywords = top_keywords if lead_pattern else top_keywords[1:]
-    if remaining_keywords:
-        names = ", ".join(f'<b>{html.escape(k["term"])}</b>' for k in remaining_keywords[:4])
-        variants = [
-            lambda: f"What they're actually about: {names} keep coming up across this "
-            f"week's breakouts.",
-            lambda: f"Recurring themes: {names}.",
-            lambda: f"Dig into the topics and a few keep repeating: {names}.",
-        ]
-        lines.append(pick_variant(seed + "kw", variants)())
+    return {"text": " ".join(parts), "sig_pattern_count": len(sig_patterns)}
 
-    return {"lead": lead, "lines": lines}
+
+def _action_line(insights: dict, patterns_narrative: dict | None) -> str:
+    """One concrete, data-driven takeaway — a report the reader can act on
+    is one they come back to weekly. Keyed to whichever signal was
+    actually strongest for this niche, not a single sentence reused
+    everywhere."""
+    med_age = insights.get("med_age", 0)
+    if med_age >= 10:
+        return (
+            "If you make content here: the window favors patience — check back on "
+            "anything you published in the last two weeks before calling it dead."
+        )
+    if patterns_narrative and patterns_narrative.get("sig_pattern_count", 0) > 0:
+        return (
+            "If you make content here: the title patterns above aren't cosmetic — "
+            "lean into whichever one is furthest from baseline."
+        )
+    if patterns_narrative:
+        return (
+            "If you make content here: the topics above are where attention is "
+            "right now — that's the window, while it's open."
+        )
+    return (
+        "If you make content here: nothing's forcing a specific angle this week — "
+        "consistency is the safer bet than chasing a pattern that isn't there yet."
+    )
 
 
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -254,28 +281,35 @@ def _niche_title(niche: str) -> str:
     )
 
 
-def render_state_page(niche: str, data: dict, insights: dict, patterns: dict | None) -> str:
+def render_state_page(
+    niche: str,
+    data: dict,
+    insights: dict,
+    patterns: dict | None,
+) -> str:
     """Full HTML string for GET /state/{niche} — plain string building, no
     templating dependency, matching the pattern already used for
-    /unsubscribe's and /auth/verify's hardcoded HTML responses (app/api.py)."""
+    /unsubscribe's and /auth/verify's hardcoded HTML responses (app/api.py).
+    Structured as a report (dateline, hook, lead, breadth, patterns,
+    action, methodology footer), not a dashboard-with-sentences: the two
+    product hooks ride content (the why-link inline in the lead, the
+    dashboard link on the methodology line) rather than sitting in
+    separate banner CTAs."""
     stats = data["stats"]
-    description = _TAG_RE.sub("", insights["lead"])[:200]
-
-    insight_lines_html = "".join(f"<li>{line}</li>" for line in insights["lines"])
+    description = _TAG_RE.sub("", insights["hook"] + " " + insights["lead"])[:200]
 
     patterns_html = ""
     if patterns:
-        pattern_lines_html = "".join(f"<li>{line}</li>" for line in patterns["lines"])
-        patterns_html = f"""
-    <section class="card">
-      <h2>What breakout content has in common</h2>
-      <p class="lead">{patterns["lead"]}</p>
-      {f"<ul>{pattern_lines_html}</ul>" if pattern_lines_html else ""}
-    </section>"""
+        patterns_html = f'<p class="lead">{patterns["text"]}</p>'
+
+    action_line = _action_line(insights, patterns)
 
     niche_title = _niche_title(niche)
     page_title = f"{niche_title} on YouTube — breakout report | Outlier Intelligence Engine"
     page_url = f"https://app.onavani.com/state/{niche}"
+    dateline = datetime.now(UTC).strftime("%A, %B %-d")
+    channels_n = stats["channels"]
+    ch_word = "channel" if channels_n == 1 else "channels"
 
     return f"""<!doctype html>
 <html lang="en">
@@ -294,36 +328,149 @@ def render_state_page(niche: str, data: dict, insights: dict, patterns: dict | N
 <style>
   body {{ margin: 0; background: #f9f9f7; color: #0b0b0b;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }}
-  .wrap {{ max-width: 720px; margin: 0 auto; padding: 40px 20px 72px; }}
-  h1 {{ font-size: 22px; margin: 0 0 6px; }}
-  .subline {{ font-size: 13px; color: #898781; margin-bottom: 28px; }}
-  .card {{ background: #fcfcfb; border: 1px solid rgba(11,11,11,0.10); border-radius: 12px;
-    padding: 20px 22px; margin-bottom: 18px; }}
-  .card h2 {{ font-size: 13px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: .04em; color: #898781; margin: 0 0 10px; }}
-  .lead {{ font-size: 16px; line-height: 1.5; margin: 0 0 12px; }}
-  .lead b {{ font-weight: 700; }}
-  ul {{ margin: 0; padding: 0 0 0 18px; }}
-  li {{ font-size: 13.5px; line-height: 1.6; margin-bottom: 6px; color: #52514e; }}
-  li b {{ color: #0b0b0b; font-weight: 600; }}
+  .wrap {{ max-width: 680px; margin: 0 auto; padding: 40px 20px 72px; }}
+  h1 {{ font-size: 18px; font-weight: 600; margin: 0 0 24px; color: #52514e; }}
+  .hook {{ font-size: 22px; font-weight: 700; line-height: 1.4; margin: 0 0 20px; }}
+  p {{ font-size: 15.5px; line-height: 1.65; margin: 0 0 18px; color: #1a1a19; }}
+  .lead b {{ font-weight: 700; color: #0b0b0b; }}
   a {{ color: #2a78d6; }}
-  .cta {{ display: inline-block; margin-top: 10px; background: #2a78d6; color: #fff;
-    text-decoration: none; font-weight: 600; font-size: 13.5px; padding: 10px 18px;
-    border-radius: 8px; }}
-  .cta:hover {{ filter: brightness(1.08); }}
+  .action {{ font-size: 15.5px; line-height: 1.65; padding: 14px 16px; background: #fcfcfb;
+    border: 1px solid rgba(11,11,11,0.10); border-radius: 10px; margin: 8px 0 24px; }}
+  .footer {{ font-size: 12.5px; color: #898781; padding-top: 16px;
+    border-top: 1px solid rgba(11,11,11,0.10); }}
+  .footer a {{ font-weight: 600; }}
 </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>{html.escape(niche_title)} on YouTube</h1>
-    <div class="subline">Live breakout tracking, updated continuously ·
-      {stats["channels"]:,} channels tracked</div>
-    <section class="card">
-      <h2>What's happening right now</h2>
-      <p class="lead">{insights["lead"]}</p>
-      {f"<ul>{insight_lines_html}</ul>" if insight_lines_html else ""}
-    </section>{patterns_html}
-    <a class="cta" href="/dashboard?niche={niche}">See the full live dashboard →</a>
+    <h1>State of the Niche: {html.escape(niche_title)} — {dateline} · refreshed continuously</h1>
+    <p class="hook">{insights["hook"]}</p>
+    <p class="lead">{insights["lead"]}</p>
+    {f'<p class="lead">{insights["breadth"]}</p>' if insights["breadth"] else ""}
+    {patterns_html}
+    <p class="action">{action_line}</p>
+    <div class="footer">Scored continuously across <b>{channels_n:,}</b>
+      {html.escape(niche_title)} {ch_word} · velocity = views/day vs. this
+      channel's own normal ·
+      <a href="/dashboard?niche={niche}">Open the dashboard →</a></div>
   </div>
 </body>
 </html>"""
+
+
+# ---------- niche mood (LLM, weekly-cached) ----------
+# Serializes generation per niche — same reasoning and same pattern as
+# app/explain.py's _explain_locks: without this, concurrent requests for
+# an uncached week would each run the full LLM call independently.
+_mood_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+MOOD_MODEL_NAME = "gpt-4o-mini"
+
+MOOD_SYSTEM_PROMPT = (
+    "You analyze trending topics across a YouTube niche's breakout videos, "
+    "for a content-marketing report read by creators and marketers. Given "
+    "this week's and last week's most common topic phrases, say in ONE "
+    "sentence whether the niche is in a recurring/evergreen pattern (the "
+    "same themes keep coming back) or reacting to something specific right "
+    "now (a cluster of new, unrelated-to-last-week topics) — and name what "
+    "that pattern or topic actually is. Do not invent specifics beyond what "
+    "the topic lists show. If the lists are too short or too similar to say "
+    "anything meaningful, say so plainly instead of guessing."
+)
+
+
+def _week_start(today: date | None = None) -> date:
+    today = today or datetime.now(UTC).date()
+    return today - timedelta(days=today.weekday())  # Monday of this week
+
+
+def _format_mood_prompt(niche: str, this_week: list[dict], last_week: list[dict]) -> str:
+    this_terms = ", ".join(k["term"] for k in this_week) or "(nothing trending)"
+    last_terms = ", ".join(k["term"] for k in last_week) or "(nothing trending)"
+    return (
+        f"Niche: {niche}\n"
+        f"This week's top topics: {this_terms}\n"
+        f"Last week's top topics: {last_terms}\n"
+    )
+
+
+async def _call_mood_llm(niche: str, this_week: list[dict], last_week: list[dict]) -> str:
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    resp = await client.chat.completions.create(
+        model=MOOD_MODEL_NAME,
+        messages=[
+            {"role": "system", "content": MOOD_SYSTEM_PROMPT},
+            {"role": "user", "content": _format_mood_prompt(niche, this_week, last_week)},
+        ],
+        max_tokens=120,
+        temperature=0.4,
+    )
+    return (resp.choices[0].message.content or "").strip()
+
+
+async def niche_mood(db: AsyncSession, method: str, niche: str) -> str | None:
+    """One sentence judging whether this niche's trending topics are a
+    recurring pattern or a reaction to something new — cached per
+    (niche, week) in NicheMoodInsight, so a week's worth of page views and
+    crawler hits cost at most one real OpenAI call. Returns None (not a
+    placeholder) when OPENAI_API_KEY is unset, matching the empty-string-
+    disables convention everywhere else in this app, or when generation
+    fails — a missing mood sentence degrades the report gracefully, it
+    doesn't break the page."""
+    if not settings.openai_api_key:
+        return None
+
+    period_start = _week_start()
+    cached = (
+        await db.execute(
+            select(NicheMoodInsight).where(
+                NicheMoodInsight.niche == niche, NicheMoodInsight.period_start == period_start
+            )
+        )
+    ).scalar_one_or_none()
+    if cached is not None:
+        return cached.mood_text
+
+    async with _mood_locks[niche]:
+        cached = (
+            await db.execute(
+                select(NicheMoodInsight).where(
+                    NicheMoodInsight.niche == niche,
+                    NicheMoodInsight.period_start == period_start,
+                )
+            )
+        ).scalar_one_or_none()
+        if cached is not None:
+            return cached.mood_text
+
+        # Only fetched on an actual cache miss (once per niche per week) —
+        # no separate cache needed for these, unlike the dashboard's own
+        # trending_keywords usage which is hit on every 30s poll.
+        this_week = await trending_keywords(db, method, niche, days=7, days_end=0)
+        last_week = await trending_keywords(db, method, niche, days=14, days_end=7)
+        if not this_week and not last_week:
+            return None  # nothing to compare — don't spend a call saying so
+
+        try:
+            text = await _call_mood_llm(niche, this_week, last_week)
+            if not text:
+                return None
+        except Exception:
+            logger.exception("Niche mood generation failed for %s", niche)
+            return None
+
+        stmt = pg_insert(NicheMoodInsight).values(
+            niche=niche, period_start=period_start, mood_text=text
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["niche", "period_start"], set_={"mood_text": text}
+        )
+        try:
+            await db.execute(stmt)
+            await db.commit()
+        except SQLAlchemyError:
+            await db.rollback()
+            logger.exception("Niche mood insert failed for %s", niche)
+        return text

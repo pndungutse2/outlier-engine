@@ -8,11 +8,12 @@ Design principles:
   score is auditable: score X was computed against baseline Y at time Z.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -268,6 +269,30 @@ class Explanation(Base):
     error: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class NicheMoodInsight(Base):
+    """One row per (niche, week) — the LLM's one-sentence judgment on
+    whether a niche's trending topics this week are a recurring/evergreen
+    pattern or a reaction to something specific (app/digest.py's
+    niche_mood). Cached per week, not per page view: the public /state
+    pages get crawler/bot traffic, and an LLM call per crawl would be
+    real, uncontrolled spend — this caps it at one call per niche per
+    week regardless of how many times the page is hit."""
+
+    __tablename__ = "niche_mood_insights"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    niche: Mapped[str] = mapped_column(String(50), index=True)
+    period_start: Mapped[date] = mapped_column(Date)  # the Monday of the week this covers
+    mood_text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_niche_mood_insights_niche_period", "niche", "period_start", unique=True),
     )
 
 
