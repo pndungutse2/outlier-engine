@@ -1,0 +1,160 @@
+"""Content pattern mining — the read path over data other pipelines already
+collect. Two independent signals, both scoped to the latest scoring run per
+video for a given method (same "current state" definition the leaderboard
+uses, not "was ever an outlier"):
+
+  - title_pattern_stats: structural traits in a title (numbers, questions,
+    brackets, length) that correlate with breaking out, vs. the scored
+    corpus as a whole. Pure string checks over Video.title — no new data.
+  - trending_keywords: which words show up disproportionately often across
+    recent breakout videos' transcripts. Frequency-based, ranked by how
+    many distinct videos use a term (not raw token count, so one
+    long-winded video can't dominate). No NLP library — a plain stopword
+    filter is enough for "what are people talking about," and keeps this
+    dependency-free.
+"""
+
+import re
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from app.models import Channel, OutlierScore, Transcript, Video
+
+_NUMBER_RE = re.compile(r"\d")
+_BRACKET_RE = re.compile(r"[\[(]")
+_WORD_RE = re.compile(r"[a-z']+")
+
+PATTERN_CHECKS = [
+    ("has_number", "contain a number"),
+    ("has_question", "end in a question"),
+    ("has_brackets", "use brackets or parentheses"),
+    ("has_allcaps_word", "have an ALL-CAPS word"),
+]
+
+
+def _title_flags(title: str) -> dict:
+    words = title.split()
+    return {
+        "has_number": bool(_NUMBER_RE.search(title)),
+        "has_question": "?" in title,
+        "has_brackets": bool(_BRACKET_RE.search(title)),
+        "has_allcaps_word": any(len(w) >= 3 and w.isupper() for w in words),
+        "word_count": len(words),
+    }
+
+
+def _rate(flags: list[dict], key: str) -> float:
+    return sum(1 for f in flags if f[key]) / len(flags) if flags else 0.0
+
+
+def _avg_word_count(flags: list[dict]) -> float:
+    return (sum(f["word_count"] for f in flags) / len(flags)) if flags else 0.0
+
+
+async def title_pattern_stats(db: AsyncSession, method: str, niche: str | None = None) -> dict:
+    """Latest-per-video title, joined to whether that video is currently
+    flagged an outlier for `method` — compares pattern rates between the
+    two groups."""
+    latest = (
+        select(OutlierScore)
+        .distinct(OutlierScore.video_id)
+        .where(OutlierScore.method == method)
+        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+        .subquery()
+    )
+    score = aliased(OutlierScore, latest)
+    stmt = (
+        select(Video.title, score.is_outlier)
+        .join(score, score.video_id == Video.id)
+        .join(Channel, Channel.id == Video.channel_id)
+    )
+    if niche is not None:
+        stmt = stmt.where(Channel.niche == niche)
+    rows = (await db.execute(stmt)).all()
+
+    if not rows:
+        return {"sample_size": 0, "outlier_count": 0, "patterns": []}
+
+    all_flags = [_title_flags(title) for title, _ in rows]
+    outlier_flags = [_title_flags(title) for title, is_outlier in rows if is_outlier]
+
+    patterns = [
+        {
+            "key": key,
+            "label": label,
+            "breakout_rate": round(_rate(outlier_flags, key), 3),
+            "baseline_rate": round(_rate(all_flags, key), 3),
+        }
+        for key, label in PATTERN_CHECKS
+    ]
+    return {
+        "sample_size": len(rows),
+        "outlier_count": len(outlier_flags),
+        "patterns": patterns,
+        "avg_word_count_breakout": round(_avg_word_count(outlier_flags), 1),
+        "avg_word_count_baseline": round(_avg_word_count(all_flags), 1),
+    }
+
+
+# Small, embedded, deliberately not exhaustive — good enough to filter noise
+# out of a "what are people talking about" ranking without a real NLP
+# dependency. Extend if a specific noisy word keeps showing up.
+STOPWORDS = frozenset("""
+a about above after again against all am an and any are aren't as at be
+because been before being below between both but by can't cannot could
+couldn't did didn't do does doesn't doing don't down during each few for
+from further had hadn't has hasn't have haven't having he he'd he'll he's
+her here here's hers herself him himself his how how's i i'd i'll i'm i've
+if in into is isn't it it's its itself just let's me more most mustn't my
+myself no nor not of off on once only or other ought our ours ourselves out
+over own same shan't she she'd she'll she's should shouldn't so some such
+than that that's the their theirs them themselves then there there's these
+they they'd they'll they're they've this those through to too under until
+up very was wasn't we we'd we'll we're we've were weren't what what's when
+when's where where's which while who who's whom why why's with won't would
+wouldn't you you'd you'll you're you've your yours yourself yourselves
+like get got going go really know think one two also want new
+""".split())
+
+
+async def trending_keywords(
+    db: AsyncSession, method: str, niche: str | None = None, days: int = 7, limit: int = 15
+) -> list[dict]:
+    """Words that show up across the most distinct recent-breakout
+    transcripts, stopwords filtered. Ranked by distinct-video count, not
+    raw frequency, so one verbose video can't dominate the list."""
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    latest = (
+        select(OutlierScore)
+        .distinct(OutlierScore.video_id)
+        .where(OutlierScore.method == method, OutlierScore.is_outlier.is_(True))
+        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+        .subquery()
+    )
+    score = aliased(OutlierScore, latest)
+    stmt = (
+        select(Transcript.text)
+        .join(score, score.video_id == Transcript.video_id)
+        .join(Video, Video.id == Transcript.video_id)
+        .join(Channel, Channel.id == Video.channel_id)
+        .where(Transcript.status == "ok", score.scored_at >= cutoff)
+    )
+    if niche is not None:
+        stmt = stmt.where(Channel.niche == niche)
+    texts = (await db.execute(stmt)).scalars().all()
+
+    video_counts: Counter[str] = Counter()
+    for text in texts:
+        if not text:
+            continue
+        words = {w for w in _WORD_RE.findall(text.lower()) if len(w) > 2 and w not in STOPWORDS}
+        video_counts.update(words)
+
+    return [
+        {"term": term, "video_count": count}
+        for term, count in video_counts.most_common(limit)
+    ]

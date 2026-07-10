@@ -142,6 +142,11 @@
   .insight-lines { margin: 0; padding: 0; list-style: none; }
   .insight-lines li { font-size: 13.5px; line-height: 1.55; margin-bottom: 6px; color: var(--text-secondary); }
   .insight-lines li b { color: var(--text-primary); font-weight: 600; }
+  .pattern-empty { font-size: 13px; color: var(--muted); font-style: italic; }
+  #keyword-trends:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .pattern-subhead { font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
+  .keyword-list { display: flex; flex-wrap: wrap; gap: 6px; }
 
   /* ---------- breakout scanner (terminal-style feed) ---------- */
   /* Deliberately dark in both light and dark page themes — a terminal
@@ -263,6 +268,18 @@
   .upgrade-benefits { margin: 0 0 16px; padding-left: 20px; font-size: 13.5px;
     color: var(--text-primary); line-height: 1.7; }
 
+  /* ---------- video trend modal ---------- */
+  .trend-modal-inner { max-width: 460px; text-align: left; }
+  .trend-modal-inner h2 { text-align: center; }
+  .trend-video-title { text-align: center; font-style: italic; margin-bottom: 4px; }
+  .trend-video-channel { text-align: center; font-size: 12.5px; color: var(--muted); margin-bottom: 18px; }
+  .trend-section { margin-bottom: 16px; }
+  .trend-section h3 { font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
+  .trend-empty { font-size: 12.5px; color: var(--muted); font-style: italic; }
+  .trend-endpoints { display: flex; justify-content: space-between; font-size: 11.5px;
+    color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -274,6 +291,10 @@
   .hero-why-btn { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: #fff;
     background: var(--series-1); border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
   .hero-why-btn:hover { filter: brightness(1.08); }
+  .trend-btn { font-size: 11px; font-weight: 600; color: var(--text-secondary); background: transparent;
+    border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
+    cursor: pointer; white-space: nowrap; }
+  .trend-btn:hover { background: var(--text-secondary); color: var(--surface); }
 
   /* ---------- momentum (score change vs. the previous refresh run) ---------- */
   .momentum-badge { display: inline-block; font-size: 11px; font-weight: 600; margin-left: 4px;
@@ -422,6 +443,14 @@
       </div>
     </div>
 
+    <div class="card" id="patterns-card">
+      <h2>What breakout content has in common</h2>
+      <p class="note">Title traits and topics that show up more often in videos that broke out than in the scored
+        corpus as a whole.</p>
+      <div id="title-patterns"></div>
+      <div id="keyword-trends"></div>
+    </div>
+
     <div class="stack">
       <div class="card">
         <div class="card-head">
@@ -484,6 +513,23 @@
     <div class="explain-body" id="explain-body"></div>
     <button type="button" class="hero-why-btn" id="explain-upgrade" hidden>Upgrade — $9/mo for unlimited</button>
     <button type="button" class="gate-dismiss" id="explain-close">Close</button>
+  </div>
+</div>
+
+<div class="gate-overlay" id="trend-modal" hidden>
+  <div class="gate-modal trend-modal-inner">
+    <h2>Score trend</h2>
+    <p class="trend-video-title" id="trend-video-title"></p>
+    <p class="trend-video-channel" id="trend-video-channel"></p>
+    <div class="trend-section">
+      <h3>This video's score over time</h3>
+      <div id="trend-score-chart"></div>
+    </div>
+    <div class="trend-section">
+      <h3>Channel baseline over time</h3>
+      <div id="trend-baseline-chart"></div>
+    </div>
+    <button type="button" class="gate-dismiss" id="trend-close">Close</button>
   </div>
 </div>
 
@@ -624,6 +670,75 @@ function showUpgradeModal() {
 }
 function hideUpgradeModal() {
   document.getElementById("upgrade-modal").hidden = true;
+}
+
+// ---------- video/channel score trend ----------
+// Deliberately minimal — no axes, no gridlines, no hover. The old
+// scatter/distribution charts (and their tooltip/hover plumbing) were
+// removed as dead weight; this doesn't reintroduce that, just a line.
+function sparkline(values) {
+  if (values.length < 2) {
+    return el("div", { class: "trend-empty", text: values.length === 1
+      ? "Only one data point so far — check back after the next refresh."
+      : "No data yet." });
+  }
+  const W = 400, H = 60, pad = 4;
+  const min = Math.min(...values), max = Math.max(...values);
+  const range = max - min || 1; // flat series (every value equal) — avoid divide-by-zero
+  const X = (i) => pad + (i / (values.length - 1)) * (W - pad * 2);
+  const Y = (v) => H - pad - ((v - min) / range) * (H - pad * 2);
+  const d = values.map((v, i) => `${i === 0 ? "M" : "L"}${X(i)},${Y(v)}`).join(" ");
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:60px;display:block" });
+  svg.appendChild(el("path", {
+    d, fill: "none", stroke: "var(--series-1)", "stroke-width": 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round",
+  }));
+  svg.appendChild(el("circle", {
+    cx: X(values.length - 1), cy: Y(values[values.length - 1]), r: 3, fill: "var(--series-1)",
+  }));
+  return svg;
+}
+function renderTrendChart(container, values, formatFn) {
+  container.innerHTML = "";
+  container.appendChild(sparkline(values));
+  if (values.length >= 2) {
+    container.appendChild(el("div", { class: "trend-endpoints" }, [
+      el("span", { text: formatFn(values[0]) + " earliest" }),
+      el("span", { text: formatFn(values[values.length - 1]) + " latest" }),
+    ]));
+  }
+}
+async function showTrendModal(videoId, title, channel) {
+  document.getElementById("trend-video-title").textContent = title;
+  document.getElementById("trend-video-channel").textContent = channel || "";
+  const scoreBox = document.getElementById("trend-score-chart");
+  const baseBox = document.getElementById("trend-baseline-chart");
+  scoreBox.innerHTML = "";
+  baseBox.innerHTML = "";
+  document.getElementById("trend-modal").hidden = false;
+  try {
+    const r = await fetch(
+      `/api/videos/${encodeURIComponent(videoId)}/trend?method=${encodeURIComponent(STATE.method)}`
+    );
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    renderTrendChart(scoreBox, data.score_history.map(p => p.score), v => v.toFixed(2) + "×");
+    renderTrendChart(baseBox, data.baseline_history.map(p => p.median), v => comma(Math.round(v)));
+  } catch {
+    scoreBox.appendChild(el("div", { class: "trend-empty", text: "Couldn't load trend data — try again in a bit." }));
+  }
+}
+function hideTrendModal() {
+  document.getElementById("trend-modal").hidden = true;
+}
+function trendButton(videoId, title, channel) {
+  const btn = el("button", { type: "button", class: "trend-btn", text: "Trend" });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showTrendModal(videoId, title, channel);
+  });
+  return btn;
 }
 
 async function askWhy(videoId, title, btn) {
@@ -829,6 +944,53 @@ function renderInsights(d, scores, derived) {
   box.appendChild(lines);
 }
 
+// ---------- content pattern mining ----------
+// Only surface a pattern once it clears a real gap between breakout and
+// baseline rates — with small sample sizes most checks won't show anything
+// yet, and a wall of "no difference" lines would just be new noise.
+const PATTERN_MIN_GAP = 0.05;
+function renderTitlePatterns(container, data) {
+  container.innerHTML = "";
+  if (!data || data.sample_size === 0) {
+    container.appendChild(el("div", { class: "pattern-empty",
+      text: "Not enough scored videos yet to spot title patterns." }));
+    return;
+  }
+  const lines = [];
+  data.patterns.forEach(p => {
+    if (Math.abs(p.breakout_rate - p.baseline_rate) < PATTERN_MIN_GAP) return;
+    lines.push(el("li", {}, [
+      el("b", { text: Math.round(p.breakout_rate * 100) + "%" }),
+      ` of breakout titles ${p.label} (vs ${Math.round(p.baseline_rate * 100)}% baseline)`,
+    ]));
+  });
+  if (Math.abs(data.avg_word_count_breakout - data.avg_word_count_baseline) >= 1) {
+    lines.push(el("li", {}, [
+      el("b", { text: data.avg_word_count_breakout + " words" }),
+      ` average length for breakouts (vs ${data.avg_word_count_baseline} baseline)`,
+    ]));
+  }
+  if (!lines.length) {
+    container.appendChild(el("div", { class: "pattern-empty",
+      text: "No strong title patterns yet — breakout titles look about the same as everything else so far." }));
+    return;
+  }
+  container.appendChild(el("ul", { class: "insight-lines" }, lines));
+}
+function renderKeywordTrends(container, data) {
+  container.innerHTML = "";
+  // No "not enough data" message here, unlike title patterns — an empty
+  // section just doesn't render at all (see the #keyword-trends:not(:empty)
+  // CSS rule), since the card above it already says something either way.
+  if (!data || !data.length) return;
+  container.appendChild(el("div", { class: "pattern-subhead", text: "Trending topics in breakouts this week" }));
+  const list = el("div", { class: "keyword-list" });
+  data.forEach(k => {
+    list.appendChild(el("span", { class: "pill", text: `${k.term} · ${k.video_count} video${k.video_count === 1 ? "" : "s"}` }));
+  });
+  container.appendChild(list);
+}
+
 // ---------- sortable tables ----------
 const SORT = { leaderboard: { key: "score", dir: "desc" }, channels: { key: "subscriber_count", dir: "desc" } };
 const SEARCH = { leaderboard: "", channels: "" };
@@ -929,6 +1091,7 @@ function renderLeaderboard(scores) {
     if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
     else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
     badges.push(whyButton(s.video_id, s.title, s.explanation_status));
+    badges.push(trendButton(s.video_id, s.title, s.channel));
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-rank num muted", text: String(start + i + 1) }),
       el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
@@ -1105,6 +1268,8 @@ function render(opts = {}) {
   renderLeaderboard(scores);
   renderChannels(d.channels, metric, scoredCount, topScore);
   renderInsights(d, scores, { outliers, metric });
+  renderTitlePatterns(document.getElementById("title-patterns"), (d.title_patterns || {})[method]);
+  renderKeywordTrends(document.getElementById("keyword-trends"), (d.keyword_trends || {})[method]);
 }
 
 function renderScanner(scores) {
@@ -1429,6 +1594,7 @@ document.getElementById("gate-dismiss").addEventListener("click", () => {
 
 document.getElementById("explain-close").addEventListener("click", hideExplainModal);
 document.getElementById("explain-upgrade").addEventListener("click", startCheckout);
+document.getElementById("trend-close").addEventListener("click", hideTrendModal);
 
 document.getElementById("upgrade-modal-close").addEventListener("click", hideUpgradeModal);
 document.getElementById("upgrade-modal-cta").addEventListener("click", () => {

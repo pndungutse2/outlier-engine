@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.admin_auth import require_admin
+from app.analyze import METHODS
 from app.auth import (
     SESSION_COOKIE,
     SESSION_TTL,
@@ -44,6 +45,7 @@ from app.models import (
     Video,
 )
 from app.notify import notify_new_subscriber, send_login_link
+from app.patterns import title_pattern_stats, trending_keywords
 from app.scoring import OUTLIER_THRESHOLD
 from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
@@ -51,6 +53,10 @@ from app.subscribers import subscribe as subscribe_email
 from app.subscribers import unsubscribe as unsubscribe_email
 
 router = APIRouter(tags=["outliers"])
+
+# ChannelBaseline.metric ("velocity"/"views") vs OutlierScore.method
+# ("velocity_v1"/"median_ratio_v1") — see analyze.METHODS ({metric: method}).
+METHOD_TO_METRIC = {v: k for k, v in METHODS.items()}
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -346,6 +352,31 @@ DASHBOARD_CACHE_TTL = 8.0  # seconds
 _dashboard_cache: dict[str | None, tuple[float, dict]] = {}
 _dashboard_cache_locks: dict[str | None, asyncio.Lock] = defaultdict(asyncio.Lock)
 
+# Keyword trends tokenize full transcript text (more expensive than the rest
+# of the dashboard query) and the underlying signal moves slowly — new
+# transcripts trickle in via the backfill job, not every hour — so this gets
+# its own, much longer-lived cache rather than piggybacking on
+# DASHBOARD_CACHE_TTL's 8 seconds.
+KEYWORD_CACHE_TTL = 6 * 3600  # seconds
+_keyword_cache: dict[tuple[str, str | None], tuple[float, list]] = {}
+_keyword_cache_locks: dict[tuple[str, str | None], asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+async def _cached_trending_keywords(db: AsyncSession, method: str, niche: str | None) -> list:
+    key = (method, niche)
+    cached = _keyword_cache.get(key)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    async with _keyword_cache_locks[key]:
+        cached = _keyword_cache.get(key)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        result = await trending_keywords(db, method, niche)
+        if len(_keyword_cache) > 50:
+            _keyword_cache.clear()
+        _keyword_cache[key] = (time.monotonic() + KEYWORD_CACHE_TTL, result)
+        return result
+
 
 @router.get("/api/dashboard")
 async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
@@ -366,6 +397,61 @@ async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None =
             _dashboard_cache.clear()
         _dashboard_cache[niche] = (time.monotonic() + DASHBOARD_CACHE_TTL, payload)
         return payload
+
+
+@router.get("/api/videos/{video_id}/trend")
+async def video_trend(
+    video_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+):
+    """A video's full score history across every scoring run, plus its
+    channel's baseline history over the same window — lets the trend modal
+    show not just "this video is at 45x" but "was it always this high, and
+    is the channel's whole baseline moving too." No cache: single-video
+    queries, fired only on modal open, not on every 30s dashboard poll."""
+    video = (
+        await db.execute(select(Video).where(Video.id == video_id))
+    ).scalar_one_or_none()
+    if video is None:
+        raise HTTPException(404, f"no video with id {video_id!r}")
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == video.channel_id))
+    ).scalar_one_or_none()
+
+    score_stmt = (
+        select(OutlierScore.score, OutlierScore.scored_at)
+        .where(OutlierScore.video_id == video_id, OutlierScore.method == method)
+        .order_by(OutlierScore.scored_at.asc())
+    )
+    score_rows = (await db.execute(score_stmt)).all()
+
+    # OutlierScore.method ("velocity_v1"/"median_ratio_v1") and
+    # ChannelBaseline.metric ("velocity"/"views") are two different naming
+    # schemes for the same underlying metric — see analyze.py's METHODS
+    # dict, {metric: method}. Reverse it to translate the query param.
+    metric = METHOD_TO_METRIC.get(method)
+    baseline_stmt = (
+        select(ChannelBaseline.median_views, ChannelBaseline.computed_at)
+        .where(
+            ChannelBaseline.channel_id == video.channel_id,
+            ChannelBaseline.metric == metric,
+            ChannelBaseline.is_short == video.is_short,
+        )
+        .order_by(ChannelBaseline.computed_at.asc())
+    )
+    baseline_rows = (await db.execute(baseline_stmt)).all()
+
+    return {
+        "video_id": video.id,
+        "title": video.title,
+        "channel": channel.title if channel else None,
+        "method": method,
+        "score_history": [
+            {"score": round(s, 3), "scored_at": t.isoformat()} for s, t in score_rows
+        ],
+        "baseline_history": [
+            {"median": round(m, 3), "computed_at": t.isoformat()} for m, t in baseline_rows
+        ],
+    }
 
 
 async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
@@ -533,6 +619,13 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         (c.last_refreshed_at for c in channel_rows if c.last_refreshed_at), default=None
     )
 
+    title_patterns = {
+        method: await title_pattern_stats(db, method, niche) for method in METHOD_TO_METRIC
+    }
+    keyword_trends = {
+        method: await _cached_trending_keywords(db, method, niche) for method in METHOD_TO_METRIC
+    }
+
     return {
         "generated_at": now.isoformat(),
         "methods": {"velocity_v1": "velocity", "median_ratio_v1": "views"},
@@ -548,4 +641,6 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         },
         "channels": channels,
         "scores": scores,
+        "title_patterns": title_patterns,
+        "keyword_trends": keyword_trends,
     }
