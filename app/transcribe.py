@@ -115,6 +115,13 @@ def _download_audio_sync(video_id: str) -> str:
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
+        # backfill_transcripts processes candidates one at a time, so this
+        # paces out consecutive videos' downloads instead of firing them
+        # back-to-back — a burst of ~20 rapid automated requests is exactly
+        # the pattern that got the cookies account's session flagged/logged
+        # out once already (see the yt_dlp_cookies rollout in transcribe.py).
+        "sleep_interval": 3,
+        "max_sleep_interval": 8,
     }
     cookiefile = _cookiefile_path()
     if cookiefile:
