@@ -211,6 +211,29 @@ async def read_subscribers(db: AsyncSession = Depends(get_db)):
     }
 
 
+class AdminAccessIn(BaseModel):
+    is_admin: bool = True
+
+
+@router.post("/subscribers/{email}/admin-access")
+async def set_subscriber_admin_access(
+    email: str, body: AdminAccessIn, db: AsyncSession = Depends(get_db)
+):
+    """Grants (or revokes) full paid-tier access to a subscriber regardless
+    of Stripe/plan — for testing the paid dashboard experience without a
+    real subscription. See Subscriber.is_admin and billing.is_paid(). The
+    subscriber still logs in the normal way (magic link); this only changes
+    what /auth/me reports back to them once they do."""
+    sub = (
+        await db.execute(select(Subscriber).where(Subscriber.email == email))
+    ).scalar_one_or_none()
+    if sub is None:
+        raise HTTPException(404, f"no subscriber with email {email!r}")
+    sub.is_admin = body.is_admin
+    await db.commit()
+    return {"email": sub.email, "is_admin": sub.is_admin, "plan": sub.plan}
+
+
 @router.get("/subscribers.csv")
 async def export_subscribers_csv(db: AsyncSession = Depends(get_db)):
     """CSV export — for pasting the list into Mailchimp/ConvertKit/etc. until

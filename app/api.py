@@ -29,6 +29,7 @@ from app.billing import (
     create_checkout_session,
     create_portal_session,
     handle_webhook_event,
+    is_paid,
 )
 from app.config import settings
 from app.db import get_db
@@ -154,7 +155,12 @@ async def auth_me(
     sub = await get_current_subscriber(db, session)
     if not sub:
         return {"logged_in": False}
-    return {"logged_in": True, "email": sub.email, "name": sub.name, "plan": sub.plan}
+    # is_paid() covers both a real Stripe plan and an operator-granted
+    # is_admin bypass — the frontend only ever checks this field, so an
+    # admin account transparently sees the full paid experience with no
+    # separate flag to thread through every gate.
+    plan = "paid" if is_paid(sub) else sub.plan
+    return {"logged_in": True, "email": sub.email, "name": sub.name, "plan": plan}
 
 
 @router.post("/auth/logout")

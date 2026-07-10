@@ -173,6 +173,11 @@ class Subscriber(Base):
     stripe_customer_id: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
     plan_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Operator-granted full access, independent of Stripe/plan — for testing
+    # the paid experience without a real subscription. Toggled via
+    # /admin/subscribers/{email}/admin-access, never by a webhook, so a
+    # Stripe sync can't accidentally clear it. See billing.is_paid().
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class LoginToken(Base):

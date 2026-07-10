@@ -28,7 +28,7 @@ FREE_EXPLANATIONS_LIMIT = 3
 
 
 def is_paid(sub: Subscriber) -> bool:
-    return sub.plan == "paid"
+    return sub.plan == "paid" or sub.is_admin
 
 
 async def has_unlocked(db: AsyncSession, subscriber_id: int, video_id: str) -> bool:
