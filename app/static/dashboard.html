@@ -821,6 +821,17 @@ function renderNicheStrip(d, scoresAllNiches) {
 
 // ---------- insights ----------
 function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+// Deterministic, not random-per-render: the same underlying story (same
+// top video, same counts) always picks the same phrasing, so the copy
+// doesn't flicker between wordings on every 30s auto-poll — it only
+// changes when the actual story does. seed is a small string built from
+// whatever data that particular beat depends on.
+function pickVariant(seed, options) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return options[hash % options.length];
+}
+
 function renderInsights(d, scores, derived) {
   const s = d.stats, outliers = derived.outliers;
   const top = scores[0];
@@ -840,21 +851,57 @@ function renderInsights(d, scores, derived) {
 
   const lead = el("p", { class: "insight-lead" });
   const titleLink = `<a href="${top.url}" target="_blank" rel="noopener"><b>"${escapeHtml(top.title)}"</b></a>`;
-  lead.innerHTML = top.is_outlier
-    ? `Right now, the biggest story is ${titleLink} on <b>${escapeHtml(top.channel)}</b>'s channel — it's pulling in <b>${top.score.toFixed(0)}× more</b> than that channel normally gets. That's not just a good video. That's a breakout.`
-    : `The closest thing to a breakout right now is ${titleLink} on <b>${escapeHtml(top.channel)}</b>'s channel, at <b>${top.score.toFixed(1)}×</b> its usual pace — not quite there yet, but worth watching.`;
+  if (top.is_outlier) {
+    const mult = top.score.toFixed(0);
+    const variants = [
+      (t, ch) => `Right now, the biggest story is ${t} on <b>${ch}</b>'s channel — it's pulling in <b>${mult}× more</b> than that channel normally gets. That's not just a good video. That's a breakout.`,
+      (t, ch) => `<b>${ch}</b> usually doesn't see numbers like this. ${t} is currently running at <b>${mult}×</b> their normal pace — a genuine breakout.`,
+      (t, ch) => `Something's happening on <b>${ch}</b>'s channel: ${t} is outperforming their usual numbers by <b>${mult}×</b>. That's the kind of spike worth paying attention to.`,
+      (t, ch) => `The video everyone's talking about right now: ${t} on <b>${ch}</b>. It's at <b>${mult}×</b> that channel's normal pace — a real breakout, not just a lucky day.`,
+    ];
+    lead.innerHTML = pickVariant(top.video_id + mult, variants)(titleLink, escapeHtml(top.channel));
+  } else {
+    const mult = top.score.toFixed(1);
+    const variants = [
+      (t, ch) => `The closest thing to a breakout right now is ${t} on <b>${ch}</b>'s channel, at <b>${mult}×</b> its usual pace — not quite there yet, but worth watching.`,
+      (t, ch) => `${t} on <b>${ch}</b> is running hotter than usual — <b>${mult}×</b> their normal pace — though it hasn't fully broken out yet.`,
+      (t, ch) => `Keep an eye on ${t} from <b>${ch}</b>: it's at <b>${mult}×</b> normal right now, edging toward a real breakout.`,
+    ];
+    lead.innerHTML = pickVariant(top.video_id + mult, variants)(titleLink, escapeHtml(top.channel));
+  }
   box.appendChild(lead);
 
   const lines = el("ul", { class: "insight-lines" });
   const push = (html) => { const li = el("li"); li.innerHTML = html; lines.appendChild(li); };
 
   if (outliers > 1) {
-    push(`It's not the only one — <b>${comma(outliers)}</b> videos across the channels we track are breaking out the same way right now, each performing far beyond what's normal for its own channel. The typical breakout right now is about <b>${medAge} day${medAge === 1 ? "" : "s"}</b> old.`);
+    const dayWord = medAge === 1 ? "day" : "days";
+    const variants = [
+      (n) => `It's not the only one — <b>${comma(n)}</b> videos across the channels we track are breaking out the same way right now, each performing far beyond what's normal for its own channel. The typical breakout right now is about <b>${medAge} ${dayWord}</b> old.`,
+      (n) => `<b>${comma(n)}</b> other videos are having the same kind of moment right now — each one far outpacing what's normal for its channel. Most of today's breakouts are around <b>${medAge} ${dayWord}</b> old.`,
+      (n) => `This kind of spike is happening a lot right now: <b>${comma(n)}</b> videos total are breaking out across the channels we track, typically about <b>${medAge} ${dayWord}</b> in.`,
+    ];
+    push(pickVariant("out" + outliers + medAge, variants)(outliers));
   }
   if (near > 0) {
-    push(`Another <b>${comma(near)}</b> video${near === 1 ? "" : "s"} ${near === 1 ? "is" : "are"} heating up and could cross into breakout territory soon.`);
+    const videoWord = near === 1 ? "video" : "videos";
+    const verbWord = near === 1 ? "is" : "are";
+    const variants = [
+      (n) => `Another <b>${comma(n)}</b> ${videoWord} ${verbWord} heating up and could cross into breakout territory soon.`,
+      (n) => `<b>${comma(n)}</b> more ${verbWord} climbing fast and might break out next.`,
+      (n) => `Worth watching: <b>${comma(n)}</b> additional ${videoWord} ${verbWord} trending toward a breakout.`,
+    ];
+    push(pickVariant("near" + near, variants)(near));
   }
-  push(`We're continuously scoring <b>${comma(s.channels)}</b> channel${s.channels === 1 ? "" : "s"}, so nothing breaks out without you hearing about it.`);
+  {
+    const chWord = s.channels === 1 ? "channel" : "channels";
+    const variants = [
+      (n) => `We're continuously scoring <b>${comma(n)}</b> ${chWord}, so nothing breaks out without you hearing about it.`,
+      (n) => `Across <b>${comma(n)}</b> ${chWord} under continuous watch, breakouts don't slip past unnoticed.`,
+      (n) => `<b>${comma(n)}</b> ${chWord}, scored continuously — so you're always the first to know.`,
+    ];
+    push(pickVariant("ch" + s.channels, variants)(s.channels));
+  }
   box.appendChild(lines);
 }
 
