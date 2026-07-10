@@ -135,9 +135,12 @@
   .stack { display: grid; gap: 18px; }
 
   /* ---------- insights ---------- */
-  .insights ul { margin: 0; padding-left: 18px; }
-  .insights li { font-size: 13.5px; line-height: 1.55; margin-bottom: 7px; color: var(--text-secondary); }
-  .insights li b { color: var(--text-primary); font-weight: 600; }
+  .insight-lead { font-size: 16px; line-height: 1.5; color: var(--text-primary); margin: 0 0 12px; }
+  .insight-lead a { color: inherit; text-decoration: underline; text-decoration-color: var(--border); }
+  .insight-lead b { font-weight: 700; }
+  .insight-lines { margin: 0; padding: 0; list-style: none; }
+  .insight-lines li { font-size: 13.5px; line-height: 1.55; margin-bottom: 6px; color: var(--text-secondary); }
+  .insight-lines li b { color: var(--text-primary); font-weight: 600; }
 
   svg { width: 100%; height: auto; display: block; }
   .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
@@ -819,24 +822,40 @@ function renderNicheStrip(d, scoresAllNiches) {
 // ---------- insights ----------
 function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
 function renderInsights(d, scores, derived) {
-  const s = d.stats, metric = derived.metric, outliers = derived.outliers;
+  const s = d.stats, outliers = derived.outliers;
   const top = scores[0];
   const near = scores.filter(x => x.score >= 3 && !x.is_outlier).length;
-  const noBaseline = d.channels.filter(c => { const bm = c.baselines[metric]; return !bm || (!bm.long && !bm.short); }).length;
-  const ages = scores.map(x => x.age_days).sort((a,b)=>a-b);
-  const medAge = ages.length ? ages[Math.floor(ages.length/2)] : 0;
-  const label = metric === "velocity" ? "velocity (views/day)" : "raw views";
+  const ages = scores.map(x => x.age_days).sort((a, b) => a - b);
+  const medAge = ages.length ? ages[Math.floor(ages.length / 2)] : 0;
+
   const box = document.getElementById("insights");
   box.innerHTML = "";
-  box.appendChild(el("h2", { text: "What this tells us" }));
-  const ul = el("ul");
-  const push = (html) => { const li = el("li"); li.innerHTML = html; ul.appendChild(li); };
-  push(`Scoring by <b>${label}</b>: <b>${outliers}</b> of <b>${scores.length}</b> scored videos clear the ${s.threshold}× threshold${outliers===0 ? " — nothing extraordinary in the current window." : "."}`);
-  if (top) push(`Highest right now: <b>${top.score.toFixed(2)}×</b> — <a href="${top.url}" target="_blank" rel="noopener">${escapeHtml(top.title)}</a> (${escapeHtml(top.channel)}).`);
-  push(`<b>${near}</b> more video${near===1?"":"s"} sit at ≥3× without clearing the threshold yet. Median age of scored videos is <b>${medAge} days</b>.`);
-  push(`Baselines exist for <b>${s.baselines}</b> channel/metric/format groups; <b>${noBaseline}</b> channel${noBaseline===1?"":"s"} lack a ${metric} baseline yet.`);
-  push(`Corpus so far: <b>${comma(s.videos)}</b> videos across <b>${s.channels}</b> channels, <b>${comma(s.snapshots)}</b> stat snapshots.`);
-  box.appendChild(ul);
+  box.appendChild(el("h2", { text: "What's happening right now" }));
+
+  if (!top) {
+    box.appendChild(el("p", { class: "insight-lead",
+      text: "Nothing's breaking out in this view right now — try widening the niche or format filter above." }));
+    return;
+  }
+
+  const lead = el("p", { class: "insight-lead" });
+  const titleLink = `<a href="${top.url}" target="_blank" rel="noopener"><b>"${escapeHtml(top.title)}"</b></a>`;
+  lead.innerHTML = top.is_outlier
+    ? `Right now, the biggest story is ${titleLink} on <b>${escapeHtml(top.channel)}</b>'s channel — it's pulling in <b>${top.score.toFixed(0)}× more</b> than that channel normally gets. That's not just a good video. That's a breakout.`
+    : `The closest thing to a breakout right now is ${titleLink} on <b>${escapeHtml(top.channel)}</b>'s channel, at <b>${top.score.toFixed(1)}×</b> its usual pace — not quite there yet, but worth watching.`;
+  box.appendChild(lead);
+
+  const lines = el("ul", { class: "insight-lines" });
+  const push = (html) => { const li = el("li"); li.innerHTML = html; lines.appendChild(li); };
+
+  if (outliers > 1) {
+    push(`It's not the only one — <b>${comma(outliers)}</b> videos across the channels we track are breaking out the same way right now, each performing far beyond what's normal for its own channel. The typical breakout right now is about <b>${medAge} day${medAge === 1 ? "" : "s"}</b> old.`);
+  }
+  if (near > 0) {
+    push(`Another <b>${comma(near)}</b> video${near === 1 ? "" : "s"} ${near === 1 ? "is" : "are"} heating up and could cross into breakout territory soon.`);
+  }
+  push(`We're continuously scoring <b>${comma(s.channels)}</b> channel${s.channels === 1 ? "" : "s"}, so nothing breaks out without you hearing about it.`);
+  box.appendChild(lines);
 }
 
 // ---------- sortable tables ----------
