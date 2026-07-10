@@ -7,8 +7,23 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -34,6 +49,7 @@ from app.billing import (
 )
 from app.config import settings
 from app.db import get_db
+from app.digest import _niche_title, narrate_insights, narrate_patterns, render_state_page
 from app.explain import explain_video
 from app.models import (
     Channel,
@@ -378,11 +394,11 @@ async def _cached_trending_keywords(db: AsyncSession, method: str, niche: str | 
         return result
 
 
-@router.get("/api/dashboard")
-async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
-    """Everything the dashboard needs in one payload — cached for
-    DASHBOARD_CACHE_TTL seconds per niche key. See _compute_dashboard_data
-    for what's actually in it."""
+async def _get_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
+    """Cached per niche key for DASHBOARD_CACHE_TTL seconds — shared by
+    /api/dashboard and the public /state pages, so a burst of dashboard
+    pollers and content-page crawlers hitting the same niche share one
+    computed result instead of each re-querying Postgres."""
     cached = _dashboard_cache.get(niche)
     if cached and cached[0] > time.monotonic():
         return cached[1]
@@ -397,6 +413,70 @@ async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None =
             _dashboard_cache.clear()
         _dashboard_cache[niche] = (time.monotonic() + DASHBOARD_CACHE_TTL, payload)
         return payload
+
+
+@router.get("/api/dashboard")
+async def dashboard_data(db: AsyncSession = Depends(get_db), niche: str | None = None):
+    """Everything the dashboard needs in one payload. See
+    _compute_dashboard_data for what's actually in it."""
+    return await _get_dashboard_data(db, niche)
+
+
+# ---------- public content-marketing pages ----------
+# Unauthenticated, server-rendered — see app/digest.py's module docstring
+# for why this can't just reuse the dashboard's client-side JS narrative:
+# search crawlers and social share-link unfurlers don't run JS, so the
+# story text has to actually be present in the HTML response.
+
+
+@router.get("/state", response_class=HTMLResponse)
+async def state_index(db: AsyncSession = Depends(get_db)):
+    data = await _get_dashboard_data(db, None)
+    items = "".join(
+        f'<li><a href="/state/{n}">{_niche_title(n)}</a></li>'
+        for n in data["niches"]
+    )
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<title>Breakout reports by niche | Outlier Intelligence Engine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+body {{ font-family: system-ui, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 20px; }}
+li {{ margin-bottom: 8px; font-size: 15px; }} a {{ color: #2a78d6; }}
+</style>
+</head><body>
+<h1>What's breaking out, by niche</h1>
+<ul>{items}</ul>
+</body></html>"""
+
+
+@router.get("/state/{niche}", response_class=HTMLResponse)
+async def state_page(niche: str, db: AsyncSession = Depends(get_db)):
+    data = await _get_dashboard_data(db, niche)
+    if niche not in data["niches"]:
+        raise HTTPException(404, f"no tracked niche {niche!r}")
+    insights = narrate_insights(data)
+    patterns = narrate_patterns(
+        data.get("title_patterns", {}).get("velocity_v1"),
+        data.get("keyword_trends", {}).get("velocity_v1"),
+    )
+    return render_state_page(niche, data, insights, patterns)
+
+
+@router.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def robots_txt():
+    return "User-agent: *\nAllow: /\nSitemap: https://app.onavani.com/sitemap.xml\n"
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml(db: AsyncSession = Depends(get_db)):
+    data = await _get_dashboard_data(db, None)
+    urls = ["https://app.onavani.com/state"] + [
+        f"https://app.onavani.com/state/{n}" for n in data["niches"]
+    ]
+    body = "".join(f"<url><loc>{u}</loc></url>" for u in urls)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
+    return Response(content=xml, media_type="application/xml")
 
 
 @router.get("/api/videos/{video_id}/trend")
