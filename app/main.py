@@ -8,6 +8,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 
 from app.admin import router as admin_router
@@ -51,8 +52,18 @@ app.include_router(admin_router)
 app.include_router(api_router)
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 async def root():
+    # app.onavani.com is the custom domain end users land on (the landing
+    # page's CTAs point at /dashboard directly, but a bare visit to the
+    # root — someone typing the domain by hand, or an old bookmark —
+    # should land on the product, not a raw status blob. /health remains
+    # the real liveness/DB-connectivity check for monitoring.
+    return RedirectResponse(url="/dashboard")
+
+
+@app.get("/status", include_in_schema=False)
+async def service_status():
     return {
         "service": "outlier-engine",
         "version": app.version,
