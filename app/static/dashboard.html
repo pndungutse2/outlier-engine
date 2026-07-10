@@ -132,6 +132,11 @@
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
   @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+  /* Grid items default to min-width:auto, so a 1fr track won't shrink below
+     its content's intrinsic width — the scanner's nowrap terminal lines
+     would otherwise force the whole column wider than the viewport instead
+     of being clipped/ellipsized inside it. */
+  .grid2 > .card { min-width: 0; }
   .stack { display: grid; gap: 18px; }
 
   /* ---------- insights ---------- */
@@ -149,6 +154,38 @@
   .legend { display: flex; gap: 16px; margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); }
   .legend .k { display: inline-flex; align-items: center; gap: 6px; }
   .mark-hit { cursor: pointer; }
+
+  /* ---------- breakout scanner (terminal-style feed) ---------- */
+  /* Deliberately dark in both light and dark page themes — a terminal
+     reads as a terminal because it doesn't adapt; flipping it light in
+     light mode would break the whole affordance. */
+  .scanfeed { background: #0a0d0a; border: 1px solid #1c231c; border-radius: 8px;
+    padding: 12px 14px; font-family: ui-monospace, "SF Mono", Consolas, "Cascadia Code", monospace;
+    font-size: 12.5px; line-height: 1.7; max-height: 360px; overflow-y: auto; }
+  .scanfeed-line { display: flex; align-items: baseline; gap: 8px; padding: 2px 0;
+    white-space: nowrap; opacity: 0; animation: scanline-in .32s ease forwards;
+    color: inherit; text-decoration: none; }
+  .scanfeed-line.no-anim { opacity: 1; animation: none; }
+  .scanfeed-line:hover .sf-title { text-decoration: underline; }
+  .sf-tag { flex: none; font-weight: 700; }
+  .sf-tag.hit { color: #3ddc84; }      /* breakout — matches --good's role, terminal-bright */
+  .sf-tag.watch { color: #ffb648; }    /* near threshold — matches --warning's role */
+  .sf-score { flex: none; color: #e8e8e0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* The one flexible piece — shrinks and ellipsizes so sf-tag/sf-score/sf-meta
+     (all flex:none) stay put and fully visible even in the narrow mobile card. */
+  .sf-title { flex: 1 1 auto; min-width: 0; color: #b7bdb3; overflow: hidden; text-overflow: ellipsis; }
+  .sf-meta { flex: none; color: #5c6459; padding-left: 10px; }
+  .sf-momentum.up { color: #3ddc84; }
+  .sf-momentum.down { color: #e6635a; }
+  .scanfeed-cursor { display: inline-block; width: 7px; height: 13px; background: #3ddc84;
+    margin-top: 4px; animation: scanline-blink 1s step-end infinite; }
+  .scanfeed-empty { color: #5c6459; padding: 6px 0; }
+  @keyframes scanline-in { from { opacity: 0; transform: translateX(-3px); } to { opacity: 1; transform: none; } }
+  @keyframes scanline-blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .scanfeed-line { animation: none; opacity: 1; }
+    .scanfeed-cursor { animation: none; }
+  }
   .mark-hit:focus { outline: none; }
   .mark-hover { filter: brightness(1.18); }
 
@@ -399,16 +436,10 @@
 
     <div class="grid2">
       <div class="card">
-        <h2>Outlier score vs. video age</h2>
-        <p class="note">Each recent video's score (its metric ÷ the channel baseline) against how long ago it was posted.
-          The red line is the 5× outlier threshold. Hover or tab through a point for detail; the full data is in the
-          table below.</p>
-        <div id="scatter"></div>
-        <div class="legend">
-          <span class="k"><svg width="14" height="14"><circle cx="7" cy="7" r="4.5" fill="var(--series-1)" stroke="var(--surface)" stroke-width="2"/></svg> Long-form</span>
-          <span class="k"><svg width="14" height="14"><rect x="3" y="3" width="8" height="8" transform="rotate(45 7 7)" fill="var(--series-2)" stroke="var(--surface)" stroke-width="2"/></svg> Short</span>
-          <span class="k"><svg width="20" height="14"><line x1="1" y1="7" x2="19" y2="7" stroke="var(--critical)" stroke-width="2"/></svg> 5× threshold</span>
-        </div>
+        <h2>Breakout scanner</h2>
+        <p class="note">Live feed of what's crossing — or approaching — the outlier threshold right now, ranked by
+          strength. The full, sortable list is in the table below.</p>
+        <div id="scanfeed"></div>
       </div>
       <div class="card">
         <h2>Score distribution</h2>
@@ -513,7 +544,10 @@ const fmt = (n) => {
 };
 const comma = (n) => n == null ? "—" : n.toLocaleString("en-US");
 const el = (tag, attrs = {}, kids = []) => {
-  const ns = ["svg","g","rect","circle","line","path","text","polygon","title"].includes(tag);
+  const ns = [
+    "svg","g","rect","circle","line","path","text","polygon","title",
+    "defs","linearGradient","stop","filter","feGaussianBlur","feMerge","feMergeNode",
+  ].includes(tag);
   const e = ns ? document.createElementNS(SVGNS, tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "text") e.textContent = v; else e.setAttribute(k, v);
@@ -570,61 +604,43 @@ function niceStep(max, target) {
 }
 
 // ---------- charts ----------
-function scatter(scores, compact) {
-  // Compact isn't the desktop viewBox just scaled down — it's its own spec,
-  // designed to render near 1:1 on a phone. Uniformly scaling the desktop
-  // viewBox down (matching a phone's much narrower CSS width) would shrink
-  // the axis text right along with it, past the point of being readable.
-  const W = compact ? 340 : 620, H = compact ? 300 : 360;
-  const m = compact ? { l: 32, r: 8, t: 10, b: 34 } : { l: 46, r: 14, t: 12, b: 42 };
-  const fs = compact ? 10 : 11;
-  const markR = compact ? 4 : 4.6, hitR = compact ? 12 : 13;
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Outlier score versus video age scatter plot" });
-  const thr = scores.length ? scores[0].__threshold : 5;
-  const xMax = Math.max(30, ...scores.map(s => s.age_days), 1);
-  const yMax = Math.max(thr * 1.15, ...scores.map(s => s.score), 1);
-  const X = (v) => m.l + (v / xMax) * iw;
-  const Y = (v) => m.t + ih - (v / yMax) * ih;
-
-  const yStep = niceStep(yMax, compact ? 4 : 5);
-  for (let v = 0; v <= yMax + 1e-9; v += yStep) {
-    svg.appendChild(el("line", { x1: m.l, y1: Y(v), x2: m.l + iw, y2: Y(v), stroke: "var(--grid)", "stroke-width": 1 }));
-    svg.appendChild(el("text", { x: m.l - 7, y: Y(v) + 4, "text-anchor": "end", "font-size": fs, fill: "var(--muted)", text: (v % 1 ? v.toFixed(1) : v) + "×" }));
+// Ranked-by-strength live feed, terminal-styled — replaces what used to be
+// a scatter plot. A single outlier far above the rest (a real, common
+// shape for this data) squashes a linear y-axis until everything else
+// reads as a flat line near zero; a ranked feed has no axis to squash.
+const SCAN_FEED_N = 14;
+function scanFeedSignature(rows) {
+  return rows.map(s => `${s.video_id}:${s.score}`).join("|");
+}
+function scanFeed(scores, animate) {
+  // Same >=3x cutoff the leaderboard's "Near" pill already uses — reusing
+  // an existing threshold rather than inventing a new one for this view.
+  const rows = scores.filter(s => s.score >= 3).slice(0, SCAN_FEED_N);
+  const frag = document.createDocumentFragment();
+  if (!rows.length) {
+    frag.appendChild(el("div", { class: "scanfeed-empty",
+      text: "No signal — nothing is near the outlier threshold in the current selection." }));
+    return frag;
   }
-  const xStep = niceStep(xMax, compact ? 4 : 6);
-  for (let v = 0; v <= xMax + 1e-9; v += xStep) {
-    svg.appendChild(el("text", { x: X(v), y: m.t + ih + 16, "text-anchor": "middle", "font-size": fs, fill: "var(--muted)", text: Math.round(v) }));
-  }
-  svg.appendChild(el("text", { x: m.l + iw / 2, y: H - 4, "text-anchor": "middle", "font-size": fs + 0.5, fill: "var(--text-secondary)", text: "days since published" }));
-  svg.appendChild(el("line", { x1: m.l, y1: m.t + ih, x2: m.l + iw, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
-
-  if (thr <= yMax) {
-    svg.appendChild(el("line", { x1: m.l, y1: Y(thr), x2: m.l + iw, y2: Y(thr), stroke: "var(--critical)", "stroke-width": 2 }));
-    svg.appendChild(el("text", { x: m.l + iw, y: Y(thr) - 6, "text-anchor": "end", "font-size": fs, fill: "var(--critical)", "font-weight": 600, text: `${thr}× threshold` }));
-  }
-
-  for (const s of scores) {
-    const cx = X(s.age_days), cy = Y(s.score), color = s.is_short ? "var(--series-2)" : "var(--series-1)";
-    let mark;
-    if (s.is_short) {
-      mark = el("rect", { x: cx - markR, y: cy - markR, width: markR*2, height: markR*2, transform: `rotate(45 ${cx} ${cy})`, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
-    } else {
-      mark = el("circle", { cx, cy, r: markR, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
+  rows.forEach((s, i) => {
+    const hit = s.is_outlier;
+    const tag = el("span", { class: "sf-tag " + (hit ? "hit" : "watch"), text: hit ? "BREAKOUT" : "WATCHING" });
+    const score = el("span", { class: "sf-score", text: s.score.toFixed(2) + "×" });
+    const title = el("span", { class: "sf-title", text: `"${s.title}" — ${s.channel}` });
+    const meta = el("span", { class: "sf-meta", text: `${s.age_days}d` });
+    if (s.momentum && s.momentum.direction !== "flat") {
+      const up = s.momentum.direction === "up";
+      meta.appendChild(el("span", { class: "sf-momentum " + (up ? "up" : "down"), text: up ? " ▲" : " ▼" }));
     }
-    const hit = el("circle", {
-      cx, cy, r: hitR, fill: "transparent", class: "mark-hit", tabindex: "0",
-      role: "img", "aria-label": `${s.title}, ${s.channel}, score ${s.score.toFixed(2)}×, ${comma(s.view_count)} views, ${s.age_days} days old`,
-    });
-    wireHover(hit, mark, (x, y) => showTooltip(x, y, s.title, s.channel, [
-      { label: "Score", value: s.score.toFixed(2) + "×" },
-      { label: "Views", value: comma(s.view_count) },
-      { label: "Age", value: s.age_days + "d" },
-      { label: "Format", value: s.is_short ? "Short" : "Long-form" },
-    ]));
-    svg.append(mark, hit);
-  }
-  return svg;
+    const line = el("a", {
+      href: s.url, target: "_blank", rel: "noopener",
+      class: "scanfeed-line" + (animate ? "" : " no-anim"),
+    }, [tag, score, title, meta]);
+    if (animate) line.style.animationDelay = (i * 45) + "ms";
+    frag.appendChild(line);
+  });
+  frag.appendChild(el("div", { class: "scanfeed-line no-anim" }, [el("span", { class: "scanfeed-cursor" })]));
+  return frag;
 }
 
 function distribution(scores, compact) {
@@ -648,6 +664,25 @@ function distribution(scores, compact) {
   const yStep = Math.max(1, Math.round(niceStep(cMax, 4)));
   const yTickMax = Math.ceil(cMax / yStep) * yStep;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Score distribution bar chart" });
+
+  // Spectrum-analyzer treatment: a light->dark green fill (same "breakout"
+  // green as the scanner feed, tying the two charts together) plus a soft
+  // glow and a bright peak cap — same underlying single-hue bar chart, just
+  // lit up. Defs are per-render but harmless (SVG dedupes by id scope).
+  const gid = "eqgrad-" + (compact ? "c" : "d");
+  const fid = "eqglow-" + (compact ? "c" : "d");
+  const defs = el("defs", {}, [
+    el("linearGradient", { id: gid, x1: "0", y1: "0", x2: "0", y2: "1" }, [
+      el("stop", { offset: "0%", "stop-color": "#5eeba0" }),
+      el("stop", { offset: "100%", "stop-color": "#1f8f5c" }),
+    ]),
+    el("filter", { id: fid, x: "-40%", y: "-40%", width: "180%", height: "180%" }, [
+      el("feGaussianBlur", { stdDeviation: "3", result: "blur" }),
+      el("feMerge", {}, [el("feMergeNode", { in: "blur" }), el("feMergeNode", { in: "SourceGraphic" })]),
+    ]),
+  ]);
+  svg.appendChild(defs);
+
   const Y = (v) => m.t + ih - (v / yTickMax) * ih;
   for (let i = 0; i * yStep <= yTickMax + 1e-9; i++) {
     const v = i * yStep;
@@ -658,15 +693,16 @@ function distribution(scores, compact) {
   counts.forEach((c, i) => {
     const x = m.l + i * band + (band - bw) / 2, y = Y(c), h = m.t + ih - y;
     const r = Math.min(4, bw / 2);
-    const path = h > 0
-      ? `M${x},${y+h} L${x},${y+r} Q${x},${y} ${x+r},${y} L${x+bw-r},${y} Q${x+bw},${y} ${x+bw},${y+r} L${x+bw},${y+h} Z`
-      : "";
     if (h > 0) {
-      const p = el("path", { d: path, fill: "var(--series-1)" });
+      const bar = el("rect", {
+        class: "eq-bar", x, y, width: bw, height: h, rx: r, ry: r,
+        fill: `url(#${gid})`, filter: `url(#${fid})`,
+      });
+      const peak = el("rect", { x, y, width: bw, height: Math.min(2, h), rx: r, ry: r, fill: "#baffdb" });
       const hit = el("rect", { x, y, width: bw, height: h, fill: "transparent", class: "mark-hit", tabindex: "0", role: "img",
         "aria-label": `${bands[i].label}: ${c} video${c===1?"":"s"}` });
-      wireHover(hit, p, (px, py) => showTooltip(px, py, bands[i].label, null, [{ label: "Videos", value: String(c) }]));
-      svg.append(p, hit);
+      wireHover(hit, bar, (px, py) => showTooltip(px, py, bands[i].label, null, [{ label: "Videos", value: String(c) }]));
+      svg.append(bar, peak, hit);
       svg.appendChild(el("text", { x: x + bw / 2, y: y - 6, "text-anchor": "middle", "font-size": fs + 0.5, "font-weight": 600, fill: "var(--text-primary)", text: c }));
     }
     svg.appendChild(el("text", { x: m.l + i * band + band / 2, y: m.t + ih + 16, "text-anchor": "middle", "font-size": fs - 0.5, fill: "var(--muted)", text: bands[i].label }));
@@ -1211,17 +1247,21 @@ function render(opts = {}) {
   renderInsights(d, scores, { outliers, metric });
 }
 
-// Charts are their own viewBox spec at narrow widths (see scatter/distribution
-// comments) rather than one spec CSS-scaled down, so text stays legible on a
-// phone. isCompact reads the actual card width (not window width) since the
-// same card renders narrower even on desktop once grid2 goes to 2 columns.
+// distribution() is its own viewBox spec at narrow widths rather than one
+// spec CSS-scaled down, so text stays legible on a phone. isCompact reads
+// the actual card width (not window width) since the same card renders
+// narrower even on desktop once grid2 goes to 2 columns.
 function isCompact() {
-  const container = document.getElementById("scatter");
+  const container = document.getElementById("dist");
   return container ? container.clientWidth < 480 : window.innerWidth < 480;
 }
 function renderCharts(scores) {
   const compact = isCompact();
-  document.getElementById("scatter").replaceChildren(scatter(scores, compact));
+  const rows = scores.filter(s => s.score >= 3).slice(0, SCAN_FEED_N);
+  const sig = scanFeedSignature(rows);
+  const animate = sig !== STATE.prevScanSignature;
+  document.getElementById("scanfeed").replaceChildren(scanFeed(scores, animate));
+  STATE.prevScanSignature = sig;
   document.getElementById("dist").replaceChildren(distribution(scores, compact));
 }
 let resizeTimer = null;
