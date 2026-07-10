@@ -34,7 +34,7 @@ async def seed_channels(db: AsyncSession, yt: YouTubeClient, handles: list[str],
     """Resolve @handles and upsert channel rows. Returns count seeded."""
     items = await yt.channels_by_handles(handles)
     for item in items:
-        values = _channel_values(item, niche)
+        values = channel_values(item, niche)
         stmt = pg_insert(Channel).values(**values)
         stmt = stmt.on_conflict_do_update(index_elements=[Channel.id], set_=values)
         await db.execute(stmt)
@@ -88,18 +88,29 @@ async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
     back just that channel and continues — a single bad channel shouldn't sink
     the whole batch when everything else here is designed to be safe to re-run.
     """
-    channels = (await db.execute(select(Channel))).scalars().all()
+    channel_ids = (await db.execute(select(Channel.id))).scalars().all()
     total_videos = 0
     failed = []
-    for channel in channels:
+    for channel_id in channel_ids:
+        # Re-fetch fresh each iteration rather than reusing objects from the
+        # batch query above: db.rollback() in the except block below expires
+        # every ORM object the session is tracking, not just the one that
+        # failed, so a stale object from an earlier iteration would raise
+        # MissingGreenlet the moment anything touches its attributes again.
+        result = await db.execute(select(Channel).where(Channel.id == channel_id))
+        channel = result.scalar_one_or_none()
+        if channel is None:
+            continue
+        title = channel.title  # captured before any work — db.rollback() below
+        # expires ORM attributes, and reading one afterward needs an async-unsafe lazy load
         try:
             total_videos += await refresh_channel(db, yt, channel)
         except Exception as e:
             await db.rollback()
-            logger.exception("Refresh failed for channel %s (%s)", channel.id, channel.title)
-            failed.append({"channel_id": channel.id, "title": channel.title, "error": repr(e)})
+            logger.exception("Refresh failed for channel %s (%s)", channel_id, title)
+            failed.append({"channel_id": channel_id, "title": title, "error": repr(e)})
     report = {
-        "channels_refreshed": len(channels) - len(failed),
+        "channels_refreshed": len(channel_ids) - len(failed),
         "channels_failed": len(failed),
         "failed": failed,
         "videos_snapshotted": total_videos,

@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_auth import require_admin
 from app.analyze import compute_baselines_and_score
 from app.db import get_db
-from app.discovery import discover_channels
+from app.discovery import discover_all_active_niches
 from app.explain import backfill_explanations
 from app.ingest import refresh_all, seed_channels
-from app.models import AppSettings, Niche
+from app.models import AppSettings
 from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
@@ -63,11 +63,9 @@ async def run_discover(db: AsyncSession = Depends(get_db)):
         db.add(cfg)
         await db.commit()
         await db.refresh(cfg)
-    niches = (await db.execute(select(Niche).where(Niche.active.is_(True)))).scalars().all()
     yt = YouTubeClient()
     try:
-        reports = [await discover_channels(db, yt, n, cfg) for n in niches]
-        return {"niches": reports, "quota_used": yt.quota_used}
+        return await discover_all_active_niches(db, yt, cfg)
     finally:
         await yt.close()
 

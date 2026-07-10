@@ -20,10 +20,10 @@ from sqlalchemy import select
 from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import SessionLocal
-from app.discovery import discover_channels
+from app.discovery import discover_all_active_niches
 from app.explain import backfill_explanations
 from app.ingest import refresh_all
-from app.models import AppSettings, Niche
+from app.models import AppSettings
 from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
@@ -72,11 +72,9 @@ async def heartbeat() -> None:
         )
         if due_discovery:
             logger.info("Heartbeat: discovery due")
-            niches = (await db.execute(select(Niche).where(Niche.active.is_(True)))).scalars().all()
             yt = YouTubeClient()
             try:
-                for niche in niches:
-                    await discover_channels(db, yt, niche, cfg)
+                await discover_all_active_niches(db, yt, cfg)
             finally:
                 await yt.close()
             cfg.last_discovery_at = now

@@ -68,3 +68,32 @@ async def discover_channels(
     }
     logger.info("Discovery complete: %s", report)
     return report
+
+
+async def discover_all_active_niches(db: AsyncSession, yt: YouTubeClient, cfg: AppSettings) -> dict:
+    """Runs discover_channels for every active niche, isolating failures per
+    niche — a transient error on one niche (a flaky API call, etc.) no longer
+    stops every niche after it in the same pass. Same principle as
+    refresh_all's per-channel isolation in app/ingest.py."""
+    slugs = (
+        (await db.execute(select(Niche.slug).where(Niche.active.is_(True)))).scalars().all()
+    )
+    reports = []
+    failed = []
+    for slug in slugs:
+        # Re-fetch fresh each iteration rather than reusing objects from the
+        # batch query above: db.rollback() in the except block below expires
+        # every ORM object the session is tracking, not just the one that
+        # failed, so a stale object from an earlier iteration would raise
+        # MissingGreenlet the moment anything touches its attributes again.
+        result = await db.execute(select(Niche).where(Niche.slug == slug))
+        niche = result.scalar_one_or_none()
+        if niche is None:
+            continue
+        try:
+            reports.append(await discover_channels(db, yt, niche, cfg))
+        except Exception as e:
+            await db.rollback()
+            logger.exception("Discovery failed for niche %s", slug)
+            failed.append({"niche": slug, "error": repr(e)})
+    return {"niches": reports, "niches_failed": failed, "quota_used": yt.quota_used}
