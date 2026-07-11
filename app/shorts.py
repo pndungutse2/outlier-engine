@@ -1,11 +1,16 @@
 """YouTube Shorts assembly — turns the same share-card PNGs app/social.py
-renders for the Instagram carousel into a silent vertical slideshow video,
-via ffmpeg. Deliberately no new card-rendering logic: each square
-1080x1080 card is letterboxed onto a 1080x1920 canvas in the identical
-void background color, so there's no visible seam — reuses everything
-already built and verified for Instagram instead of a separate
-vertical-native renderer. No music/voiceover in this version; YouTube
-accepts a silent Short fine, that's just a known v1 limitation.
+renders for the Instagram carousel into a vertical slideshow video, via
+ffmpeg. Deliberately no new card-rendering logic: each square 1080x1080
+card is letterboxed onto a 1080x1920 canvas in the identical void
+background color, so there's no visible seam — reuses everything already
+built and verified for Instagram instead of a separate vertical-native
+renderer.
+
+Narration (app/narration.py, OpenAI TTS) is optional: when
+OPENAI_API_KEY is set, each slide gets a spoken line and its on-screen
+duration is sized to match that line's real length; when it isn't, every
+slide just holds for SECONDS_PER_SLIDE and the video is silent — the same
+behavior this module had before narration existed.
 """
 
 import asyncio
@@ -16,10 +21,17 @@ from pathlib import Path
 
 from PIL import Image
 
+from app import narration
 from app.social import _VOID, render_follow_card, render_overview_card, render_share_card
 
 SHORT_W, SHORT_H = 1080, 1920
-SECONDS_PER_SLIDE = 3.5
+SECONDS_PER_SLIDE = 3.5  # fallback duration when narration is unavailable
+
+# When narrated, a slide holds for its spoken line's length plus this much
+# trailing quiet — long enough to read the card without feeling rushed,
+# short enough that a one-word slide (the follow CTA) doesn't drag.
+MIN_SLIDE_DURATION = 2.5
+SLIDE_PADDING = 0.6
 
 
 class ShortsAssemblyError(Exception):
@@ -42,50 +54,116 @@ def _render_slide_png(slide: dict, items_by_niche: dict, items: list[dict]) -> b
     return render_share_card(items_by_niche[slide["niche"]])
 
 
+async def _run_ffmpeg(*args: str, cwd: Path) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-y", *args,
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise ShortsAssemblyError(
+            f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')[-2000:]}"
+        )
+
+
+async def _probe_duration(path: Path) -> float:
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise ShortsAssemblyError(f"ffprobe failed: {stderr.decode(errors='replace')[-500:]}")
+    return float(stdout.decode().strip())
+
+
+def _concat_list(lines: list[str]) -> str:
+    return "\n".join(lines)
+
+
 async def render_short_video(slides: list[dict], items: list[dict]) -> bytes:
     """Renders each slide (the same slide list carousel_slides() builds
     for Instagram), letterboxes it to 1080x1920, and concatenates them
-    into a silent MP4 via ffmpeg's concat demuxer, each frame held for
-    SECONDS_PER_SLIDE."""
+    via ffmpeg's concat demuxer. Adds a narrated audio track when
+    narration.is_configured() — each slide's duration then matches its
+    spoken line instead of the fixed SECONDS_PER_SLIDE fallback."""
     items_by_niche = {it["niche"]: it for it in items}
+    narrated = narration.is_configured()
+
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        frame_paths = []
+        video_lines: list[str] = []
+        audio_lines: list[str] = []
+
         for i, slide in enumerate(slides):
             png_bytes = _render_slide_png(slide, items_by_niche, items)
             frame = _letterbox(png_bytes)
             frame_path = tmp_path / f"frame_{i:02d}.png"
             frame.save(frame_path)
-            frame_paths.append(frame_path)
 
-        list_path = tmp_path / "frames.txt"
+            if narrated:
+                text = narration.slide_narration_text(slide, items, items_by_niche)
+                narr_bytes = await narration.synthesize(text)
+                narr_path = tmp_path / f"narr_{i:02d}.mp3"
+                narr_path.write_bytes(narr_bytes)
+                narr_dur = await _probe_duration(narr_path)
+                slide_dur = max(MIN_SLIDE_DURATION, narr_dur + SLIDE_PADDING)
+                silence_dur = slide_dur - narr_dur
+
+                sil_path = tmp_path / f"sil_{i:02d}.mp3"
+                await _run_ffmpeg(
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+                    "-t", f"{silence_dur:.3f}", "-q:a", "9", str(sil_path),
+                    cwd=tmp_path,
+                )
+                audio_lines += [f"file '{narr_path.name}'", f"file '{sil_path.name}'"]
+            else:
+                slide_dur = SECONDS_PER_SLIDE
+
+            video_lines += [f"file '{frame_path.name}'", f"duration {slide_dur}"]
+
         # No trailing repeat of the last file — verified empirically against
         # this ffmpeg build (7.1.5) that the commonly-cited "repeat the last
         # frame with no duration" trick actually adds a full phantom extra
-        # segment here (3 slides at 3.5s each came out 14s, not 10.5s); a
-        # plain file/duration pair per slide gives the correct total.
-        lines = []
-        for p in frame_paths:
-            lines.append(f"file '{p.name}'")
-            lines.append(f"duration {SECONDS_PER_SLIDE}")
-        list_path.write_text("\n".join(lines))
+        # segment here; a plain file/duration pair per slide gives the
+        # correct total instead.
+        video_list_path = tmp_path / "frames.txt"
+        video_list_path.write_text(_concat_list(video_lines))
 
-        out_path = tmp_path / "short.mp4"
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_path),
+        silent_path = tmp_path / "silent.mp4"
+        await _run_ffmpeg(
+            "-f", "concat", "-safe", "0", "-i", video_list_path.name,
             "-vf", "fps=30,format=yuv420p",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            str(out_path),
+            silent_path.name,
             cwd=tmp_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise ShortsAssemblyError(
-                f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')[-2000:]}"
-            )
-        return out_path.read_bytes()
+
+        if not narrated:
+            return silent_path.read_bytes()
+
+        audio_list_path = tmp_path / "audio.txt"
+        audio_list_path.write_text(_concat_list(audio_lines))
+        audio_path = tmp_path / "narration.m4a"
+        await _run_ffmpeg(
+            "-f", "concat", "-safe", "0", "-i", audio_list_path.name,
+            "-c:a", "aac", audio_path.name,
+            cwd=tmp_path,
+        )
+
+        final_path = tmp_path / "short.mp4"
+        await _run_ffmpeg(
+            "-i", silent_path.name, "-i", audio_path.name,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-shortest",
+            final_path.name,
+            cwd=tmp_path,
+        )
+        return final_path.read_bytes()
 
 
 def build_short_title(items: list[dict]) -> str:
