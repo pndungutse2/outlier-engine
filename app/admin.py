@@ -8,7 +8,7 @@ import io
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -33,6 +33,7 @@ from app.models import (
     Transcript,
     Video,
 )
+from app.social import build_social_caption, render_social_caption_page, top_outlier_per_niche
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
@@ -257,6 +258,16 @@ async def newsletter_digest(niche: str | None = None, db: AsyncSession = Depends
     """This week's top outliers for a niche (or all) — the raw material for a
     manual newsletter send. No email goes out from here."""
     return {"niche": niche, "items": await build_digest(db, niche)}
+
+
+@router.get("/social-caption", response_class=HTMLResponse)
+async def social_caption_page(db: AsyncSession = Depends(get_db)):
+    """Today's #1 current outlier per tracked niche, formatted as one
+    ready-to-paste Instagram caption. Purely a manual copy source — nothing
+    here posts anywhere on its own."""
+    items = await top_outlier_per_niche(db)
+    caption = build_social_caption(items)
+    return render_social_caption_page(caption, items)
 
 
 @router.get("/explainer-interest")
