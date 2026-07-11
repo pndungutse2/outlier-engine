@@ -212,7 +212,13 @@
   .pill.warning { color: var(--warning); border-color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, transparent); }
   .title-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--muted); }
-  .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 5px; font-family: var(--mono); }
+  .scorebadge { font-variant-numeric: tabular-nums; font-weight: 600; font-family: var(--mono); }
+  /* score cell's two fixed rows — see the JS comment above statusBadges/
+     actionBadges for why this isn't one flat inline run. */
+  .col-score { min-width: 190px; }
+  .score-line, .score-actions {
+    display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px 6px; }
+  .score-actions { margin-top: 5px; }
   .table-foot { font-size: 12px; color: var(--muted); margin-top: 8px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .pagination { display: flex; align-items: center; gap: 8px; }
@@ -382,7 +388,9 @@
     #leaderboard .col-rank, #leaderboard .col-views, #leaderboard .col-age, #leaderboard .col-format { display: none; }
     #leaderboard .col-title { grid-area: title; white-space: normal; max-width: none; font-weight: 600; font-size: 13.5px; }
     #leaderboard .col-channel { grid-area: channel; color: var(--text-secondary); font-size: 12.5px; }
-    #leaderboard .col-score { grid-area: score; align-self: center; }
+    #leaderboard .col-score { grid-area: score; align-self: center; min-width: 0; }
+    #leaderboard .col-score .score-line, #leaderboard .col-score .score-actions {
+      justify-content: flex-start; }
     #leaderboard .col-meta { display: block; grid-area: meta; text-align: right; font-size: 12px; color: var(--muted); align-self: center; }
 
     #channels tr {
@@ -1174,20 +1182,31 @@ function renderLeaderboard(scores) {
   const body = el("tbody");
   const { shown, start, totalPages } = paginate("leaderboard", rows);
   shown.forEach((s, i) => {
-    const badges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
+    // Two visually separate rows inside one cell, not one flat inline run —
+    // score/momentum/rank/status vary a lot in real-world width ("#1 of 194"
+    // vs "#1 of 6"), and letting all six pieces wrap as plain inline content
+    // wraps at a different, ragged point on every row. A fixed two-line
+    // structure (status line, then actions line) keeps every row's height
+    // and alignment predictable regardless of how wide any one badge gets.
+    const statusBadges = [el("span", { class: "scorebadge", text: s.score.toFixed(2) + "×" })];
     const momentum = momentumBadge(s.momentum);
-    if (momentum) badges.push(momentum);
+    if (momentum) statusBadges.push(momentum);
     const nicheRank = nicheRankBadge(s.niche_rank, s.niche);
-    if (nicheRank) badges.push(nicheRank);
-    if (s.is_outlier) badges.push(el("span", { class: "pill good", text: "Outlier" }));
-    else if (s.score >= 3) badges.push(el("span", { class: "pill warning", text: "Near" }));
-    badges.push(whyButton(s.video_id, s.title, s.explanation_status));
-    badges.push(trendButton(s.video_id, s.title, s.channel));
+    if (nicheRank) statusBadges.push(nicheRank);
+    if (s.is_outlier) statusBadges.push(el("span", { class: "pill good", text: "Outlier" }));
+    else if (s.score >= 3) statusBadges.push(el("span", { class: "pill warning", text: "Near" }));
+    const actionBadges = [
+      whyButton(s.video_id, s.title, s.explanation_status),
+      trendButton(s.video_id, s.title, s.channel),
+    ];
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-rank num muted", text: String(start + i + 1) }),
       el("td", { class: "col-title title-cell" }, [el("a", { href: s.url, target: "_blank", rel: "noopener", text: s.title })]),
       el("td", { class: "col-channel", text: s.channel }),
-      el("td", { class: "col-score num" }, badges),
+      el("td", { class: "col-score num" }, [
+        el("div", { class: "score-line" }, statusBadges),
+        el("div", { class: "score-actions" }, actionBadges),
+      ]),
       el("td", { class: "col-views num", text: comma(s.view_count) }),
       el("td", { class: "col-age num", text: s.age_days + "d" }),
       el("td", { class: "col-format" }, [el("span", { class: "pill", text: s.is_short ? "Short" : "Long" })]),
