@@ -10,8 +10,14 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 # not available" even on a plain bestaudio/best selector. Deno is yt-dlp's
 # default, auto-detected runtime (no extra yt-dlp config needed) as long as
 # it's on PATH.
+#
+# fonts-liberation: Arial/Courier-metric-compatible, open-licensed TTFs —
+# needed by app/social.py's Pillow-based share-card renderer (real text,
+# not PIL's tiny built-in bitmap font). A plain font package, not a full
+# headless-browser dependency, on purpose: the card is a handful of text
+# blocks and lines, not a real web page, so Pillow direct-to-PNG is enough.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates unzip \
+    curl ca-certificates unzip fonts-liberation \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
 ENV PATH="/usr/local/bin:${PATH}"

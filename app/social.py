@@ -6,9 +6,11 @@ anything — this is raw material, generated on demand, not automation.
 """
 
 import html
+import io
 import re
 from datetime import UTC, datetime
 
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -136,6 +138,164 @@ def build_social_caption(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# ---------- share-card image ----------
+# A caption alone isn't an Instagram post — IG requires attached media. This
+# renders the single biggest story (items[0]; top_outlier_per_niche already
+# sorts by score) as a 1080x1080 PNG, styled to match the site's dark
+# mission-control identity, so posting is "download image, paste caption"
+# instead of manually screenshotting the dashboard each time.
+#
+# Pillow direct-to-PNG, not a headless-browser screenshot — the card is a
+# handful of text blocks and lines, well within ImageDraw, and doesn't need
+# a full Chromium dependency in production the way a real page render would.
+_FONT_DIR = "/usr/share/fonts/truetype/liberation"
+_CARD_SIZE = 1080
+_VOID = (5, 7, 13)
+_CYAN = (78, 225, 255)
+_VIOLET = (159, 145, 255)
+_TEXT = (232, 236, 247)
+_TEXT_DIM = (135, 146, 171)
+
+# Emoji/pictographs — common in real YouTube titles — render as tofu boxes
+# with Liberation's glyph set (no bundled emoji font), which looks broken
+# in a static image. The full, un-stripped title still appears in the text
+# caption; this only simplifies the rasterized version.
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001f300-\U0001faff"
+    "\U00002600-\U000027bf"
+    "\U0001f1e6-\U0001f1ff"
+    "\U0000fe0f"  # variation selector-16 (forces emoji presentation)
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def _card_font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(f"{_FONT_DIR}/{name}", size)
+
+
+def _wrap_lines(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    max_width: int,
+    max_lines: int,
+) -> list[str]:
+    """Greedy word-wrap using actual glyph measurement (font metrics vary
+    enough across weights/sizes that a fixed characters-per-line guess
+    would misjudge it). Wraps the full text first, then truncates to
+    max_lines with an ellipsis shrunk to fit — simpler and more obviously
+    correct than trying to detect truncation mid-wrap."""
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if current and draw.textlength(candidate, font=font) > max_width:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+
+    if len(lines) <= max_lines:
+        return lines
+
+    lines = lines[:max_lines]
+    last = lines[-1]
+    while draw.textlength(last + "…", font=font) > max_width and len(last) > 1:
+        last = last[:-1].rstrip()
+    lines[-1] = last + "…"
+    return lines
+
+
+def render_share_card(item: dict) -> bytes:
+    """1080x1080 PNG for the single top story right now. item is one row
+    from top_outlier_per_niche() — {niche, title, channel, score, ...}.
+
+    Content block height varies with title length (1-3 wrapped lines), so
+    it's positioned in two passes: figure out how tall the whole block is
+    first, then center it in the space between the top bracket and the
+    footer — anchoring everything to a fixed top offset instead left a
+    conspicuous empty gap at the bottom on short titles."""
+    img = Image.new("RGB", (_CARD_SIZE, _CARD_SIZE), _VOID)
+    draw = ImageDraw.Draw(img, "RGBA")
+    pad = 80
+
+    bracket = 46
+    draw.line(
+        [(pad, pad + bracket), (pad, pad), (pad + bracket, pad)], fill=(*_CYAN, 130), width=5
+    )
+    draw.line(
+        [(_CARD_SIZE - pad - bracket, _CARD_SIZE - pad), (_CARD_SIZE - pad, _CARD_SIZE - pad),
+         (_CARD_SIZE - pad, _CARD_SIZE - pad - bracket)],
+        fill=(*_CYAN, 130), width=5,
+    )
+
+    label_font = _card_font("LiberationMono-Bold.ttf", 26)
+    score_font = _card_font("LiberationMono-Bold.ttf", 168)
+    sub_font = _card_font("LiberationMono-Bold.ttf", 26)
+    title_font = _card_font("LiberationSans-Bold.ttf", 46)
+    channel_font = _card_font("LiberationSans-Regular.ttf", 32)
+    footer_font = _card_font("LiberationMono-Regular.ttf", 24)
+
+    niche_label = f"SECTOR // {item['niche'].upper()}"
+    score = item["score"]
+    score_text = f"{score:.0f}×" if score >= 10 else f"{score:.1f}×"
+    title = _EMOJI_RE.sub("", _sanitize(item["title"])).strip()
+    title_lines = _wrap_lines(draw, title, title_font, _CARD_SIZE - pad * 2, max_lines=3)
+    channel = _EMOJI_RE.sub("", _sanitize(item["channel"])).strip()
+
+    label_h, gap_a = 34, 30
+    score_h, gap_b = 175, 30
+    sub_h, gap_c = 34, 40
+    title_line_h, gap_d = 58, 18
+    channel_h = 40
+    block_height = (
+        label_h + gap_a + score_h + gap_b + sub_h + gap_c
+        + len(title_lines) * title_line_h + gap_d + channel_h
+    )
+
+    top_bound = pad + bracket + 30
+    bottom_bound = _CARD_SIZE - pad - 70  # leaves room for the footer line
+    y = top_bound + max(0, (bottom_bound - top_bound - block_height) // 2)
+
+    draw.text((pad, y), niche_label, font=label_font, fill=(*_VIOLET, 255))
+    y += label_h + gap_a
+
+    # Cheap glow: a few low-alpha offset copies under the sharp text, rather
+    # than a true Gaussian blur layer — visually close enough for a bold
+    # monospace numeral and much simpler than compositing a blurred layer.
+    for dx, dy, a in [(-4, 0, 22), (4, 0, 22), (0, -4, 22), (0, 4, 22)]:
+        draw.text((pad + dx, y + dy), score_text, font=score_font, fill=(*_CYAN, a))
+    draw.text((pad, y), score_text, font=score_font, fill=(*_CYAN, 255))
+    y += score_h + gap_b
+
+    draw.text(
+        (pad, y), "FASTER THAN THIS CHANNEL'S NORMAL PACE", font=sub_font, fill=(*_TEXT_DIM, 255)
+    )
+    y += sub_h + gap_c
+
+    for line in title_lines:
+        draw.text((pad, y), line, font=title_font, fill=(*_TEXT, 255))
+        y += title_line_h
+    y += gap_d
+
+    draw.text((pad, y), channel, font=channel_font, fill=(*_TEXT_DIM, 255))
+
+    draw.text(
+        (pad, _CARD_SIZE - pad - 20),
+        f"{LANDING_URL} — tracked live, updated continuously",
+        font=footer_font, fill=(*_TEXT_DIM, 255),
+    )
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def render_social_caption_page(caption: str, items: list[dict]) -> str:
     """Admin-only utility page — a big copyable textarea plus a reference
     table of what went into it, so a mis-scored/stale entry is obvious
@@ -149,6 +309,20 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
         for item in items
     )
     caption_escaped = html.escape(caption)
+    has_card = bool(items)
+    card_html = ""
+    if has_card:
+        top = items[0]
+        card_html = f"""
+    <div class="card-preview">
+      <img src="/admin/social-caption/card.png" alt="Share card preview" width="360" height="360" />
+      <div class="card-side">
+        <div class="sub">Top story right now — {html.escape(_niche_title(top['niche']))},
+          {top['score']:.1f}×. Regenerates from live data on every load.</div>
+        <a class="dl-btn" href="/admin/social-caption/card.png" download="outlier-share-card.png">
+          Download image</a>
+      </div>
+    </div>"""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -156,31 +330,47 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Social caption generator | Outlier Intelligence Engine admin</title>
 <style>
-  body {{ margin: 0; background: #f9f9f7; color: #0b0b0b;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }}
-  .wrap {{ max-width: 680px; margin: 0 auto; padding: 32px 20px 60px; }}
-  h1 {{ font-size: 18px; margin: 0 0 4px; }}
-  .sub {{ font-size: 13px; color: #898781; margin-bottom: 20px; }}
-  textarea {{ width: 100%; box-sizing: border-box; min-height: 260px; font: 14px/1.6
-    system-ui, sans-serif; padding: 14px; border-radius: 10px;
-    border: 1px solid rgba(11,11,11,0.15); resize: vertical; }}
-  button {{ margin-top: 10px; background: #2a78d6; color: #fff; border: none;
-    font-weight: 600; font-size: 13.5px; padding: 10px 18px; border-radius: 8px;
-    cursor: pointer; }}
-  button:hover {{ filter: brightness(1.08); }}
-  #copied {{ margin-left: 10px; font-size: 13px; color: #2a9d5c; opacity: 0;
+  :root {{
+    --void: #05070d; --panel: #0e1424; --text: #e8ecf7; --text-dim: #8792ab;
+    --border: rgba(140,160,220,0.14); --border-strong: rgba(140,160,220,0.28);
+    --cyan: #4ee1ff; --cyan-dim: rgba(78,225,255,0.35);
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; background: var(--void); color: var(--text);
+    font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; }}
+  .wrap {{ max-width: 720px; margin: 0 auto; padding: 32px 20px 60px; }}
+  h1 {{ font-size: 15px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase;
+    margin: 0 0 4px; }}
+  .sub {{ font-size: 13px; color: var(--text-dim); margin-bottom: 4px; }}
+  textarea {{ width: 100%; box-sizing: border-box; min-height: 220px; font: 13.5px/1.6 var(--mono);
+    color: var(--text); background: var(--panel); padding: 14px; border-radius: 10px;
+    border: 1px solid var(--border-strong); resize: vertical; margin-top: 18px; }}
+  button, .dl-btn {{ display: inline-block; margin-top: 10px; background: var(--cyan);
+    color: #02131a; border: none; font-weight: 700; font-size: 13px; padding: 10px 18px;
+    border-radius: 7px; cursor: pointer; text-decoration: none; }}
+  button:hover, .dl-btn:hover {{ filter: brightness(1.08); }}
+  #copied {{ margin-left: 10px; font-size: 13px; color: #39ff88; opacity: 0;
     transition: opacity .2s; }}
+  .card-preview {{ display: flex; gap: 20px; align-items: center; margin-top: 20px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px; }}
+  .card-preview img {{ border-radius: 8px; border: 1px solid var(--border-strong); flex: none;
+    width: 220px; height: 220px; }}
+  .card-side {{ min-width: 0; }}
   table {{ width: 100%; border-collapse: collapse; margin-top: 28px; font-size: 13px; }}
-  th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(11,11,11,0.08); }}
-  th {{ color: #898781; font-weight: 600; text-transform: uppercase; font-size: 11px;
-    letter-spacing: .04em; }}
-  a {{ color: #2a78d6; }}
+  th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }}
+  th {{ color: var(--text-dim); font-weight: 600; text-transform: uppercase; font-size: 11px;
+    letter-spacing: .04em; font-family: var(--mono); }}
+  a {{ color: var(--cyan); }}
 </style>
 </head>
 <body>
   <div class="wrap">
     <h1>Social caption generator</h1>
     <div class="sub">Today's #1 breakout per tracked niche, ready to paste into Instagram.</div>
+    {card_html}
     <textarea id="caption" readonly>{caption_escaped}</textarea>
     <div>
       <button onclick="navigator.clipboard.writeText(document.getElementById('caption').value);

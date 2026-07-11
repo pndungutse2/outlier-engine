@@ -7,7 +7,7 @@ import csv
 import io
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -33,7 +33,12 @@ from app.models import (
     Transcript,
     Video,
 )
-from app.social import build_social_caption, render_social_caption_page, top_outlier_per_niche
+from app.social import (
+    build_social_caption,
+    render_share_card,
+    render_social_caption_page,
+    top_outlier_per_niche,
+)
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
@@ -268,6 +273,19 @@ async def social_caption_page(db: AsyncSession = Depends(get_db)):
     items = await top_outlier_per_niche(db)
     caption = build_social_caption(items)
     return render_social_caption_page(caption, items)
+
+
+@router.get("/social-caption/card.png")
+async def social_caption_card(db: AsyncSession = Depends(get_db)):
+    """The single biggest story right now, rendered as a 1080x1080 PNG —
+    the image half of the caption above. Regenerated on every request
+    (cheap: a few ImageDraw calls, no LLM/network work), so it's always
+    current, not cached and going stale between posts."""
+    items = await top_outlier_per_niche(db)
+    if not items:
+        raise HTTPException(404, "no current outliers to render")
+    png_bytes = render_share_card(items[0])
+    return Response(content=png_bytes, media_type="image/png")
 
 
 @router.get("/explainer-interest")
