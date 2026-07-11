@@ -322,37 +322,83 @@ def render_state_page(
 <meta property="og:title" content="{html.escape(page_title)}" />
 <meta property="og:description" content="{html.escape(description)}" />
 <meta property="og:url" content="{page_url}" />
+<meta name="theme-color" content="#05070d" />
 <meta name="twitter:card" content="summary" />
 <meta name="twitter:title" content="{html.escape(page_title)}" />
 <meta name="twitter:description" content="{html.escape(description)}" />
 <style>
-  body {{ margin: 0; background: #f9f9f7; color: #0b0b0b;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }}
-  .wrap {{ max-width: 680px; margin: 0 auto; padding: 40px 20px 72px; }}
-  h1 {{ font-size: 18px; font-weight: 600; margin: 0 0 24px; color: #52514e; }}
-  .hook {{ font-size: 22px; font-weight: 700; line-height: 1.4; margin: 0 0 20px; }}
-  p {{ font-size: 15.5px; line-height: 1.65; margin: 0 0 18px; color: #1a1a19; }}
-  .lead b {{ font-weight: 700; color: #0b0b0b; }}
-  a {{ color: #2a78d6; }}
-  .action {{ font-size: 15.5px; line-height: 1.65; padding: 14px 16px; background: #fcfcfb;
-    border: 1px solid rgba(11,11,11,0.10); border-radius: 10px; margin: 8px 0 24px; }}
-  .footer {{ font-size: 12.5px; color: #898781; padding-top: 16px;
-    border-top: 1px solid rgba(11,11,11,0.10); }}
-  .footer a {{ font-weight: 600; }}
+  :root {{
+    --void: #05070d; --panel: #0e1424; --line: rgba(140,160,220,0.14);
+    --line-strong: rgba(140,160,220,0.28); --cyan: #4ee1ff; --cyan-dim: rgba(78,225,255,0.35);
+    --violet: #8b7cff; --good: #39ff88; --text: #e8ecf7; --text-dim: #8792ab;
+    --text-faint: #4d5670;
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+    --sans: -apple-system, "Segoe UI", system-ui, sans-serif;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; background: var(--void); color: var(--text); font-family: var(--sans);
+    -webkit-font-smoothing: antialiased; }}
+  .sweep {{ position: fixed; top: -220px; right: -220px; width: 480px; height: 480px;
+    border-radius: 50%; z-index: 0; pointer-events: none; opacity: .45;
+    background: conic-gradient(from 0deg, rgba(78,225,255,0.16), transparent 26%, transparent 100%);
+    animation: spin 16s linear infinite; }}
+  @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+  @media (prefers-reduced-motion: reduce) {{ .sweep {{ animation: none; }} }}
+  .wrap {{ position: relative; z-index: 1; max-width: 700px; margin: 0 auto;
+    padding: 44px 20px 60px; }}
+  .hud {{ position: relative; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 30px 30px 26px; }}
+  .hud::before, .hud::after {{
+    content: ""; position: absolute; width: 16px; height: 16px; pointer-events: none; }}
+  .hud::before {{ top: -1px; left: -1px;
+    border-top: 2px solid var(--cyan-dim); border-left: 2px solid var(--cyan-dim); }}
+  .hud::after {{ bottom: -1px; right: -1px;
+    border-bottom: 2px solid var(--cyan-dim); border-right: 2px solid var(--cyan-dim); }}
+  .eyebrow {{ font-family: var(--mono); font-size: 11px; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--violet); display: flex; align-items: center;
+    gap: 8px; margin-bottom: 6px; }}
+  .live-dot {{ width: 6px; height: 6px; border-radius: 50%; background: var(--good);
+    box-shadow: 0 0 0 0 rgba(57,255,136,.6); animation: pulse 2.2s ease-out infinite; }}
+  @keyframes pulse {{
+    0% {{ box-shadow: 0 0 0 0 rgba(57,255,136,.55); }}
+    70% {{ box-shadow: 0 0 0 8px rgba(57,255,136,0); }}
+    100% {{ box-shadow: 0 0 0 0 rgba(57,255,136,0); }}
+  }}
+  @media (prefers-reduced-motion: reduce) {{ .live-dot {{ animation: none; }} }}
+  h1 {{ font-size: 15px; font-weight: 600; color: var(--text-dim); margin: 0 0 22px;
+    font-family: var(--mono); letter-spacing: .02em; }}
+  .hook {{ font-size: 22px; font-weight: 700; line-height: 1.4; margin: 0 0 18px;
+    text-wrap: balance; }}
+  .hook b {{ color: var(--cyan); text-shadow: 0 0 20px rgba(78,225,255,.35); }}
+  p {{ font-size: 15px; line-height: 1.68; margin: 0 0 18px; color: var(--text-dim); }}
+  .lead b {{ font-weight: 600; color: var(--text); }}
+  a {{ color: var(--cyan); }}
+  .action {{ font-family: var(--mono); font-size: 13.5px; line-height: 1.7; color: var(--text);
+    padding: 14px 16px; background: rgba(78,225,255,0.05); border: 1px solid var(--cyan-dim);
+    border-radius: 8px; margin: 8px 0 22px; }}
+  .action::before {{ content: "\\25B8\\00A0\\00A0"; color: var(--cyan); }}
+  .footer {{ font-family: var(--mono); font-size: 11.5px; color: var(--text-faint);
+    padding-top: 16px; border-top: 1px solid var(--line); }}
+  .footer a {{ color: var(--cyan); font-weight: 600; }}
+  .footer b {{ color: var(--text-dim); }}
 </style>
 </head>
 <body>
+  <div class="sweep"></div>
   <div class="wrap">
-    <h1>State of the Niche: {html.escape(niche_title)} — {dateline} · refreshed continuously</h1>
-    <p class="hook">{insights["hook"]}</p>
-    <p class="lead">{insights["lead"]}</p>
-    {f'<p class="lead">{insights["breadth"]}</p>' if insights["breadth"] else ""}
-    {patterns_html}
-    <p class="action">{action_line}</p>
-    <div class="footer">Scored continuously across <b>{channels_n:,}</b>
-      {html.escape(niche_title)} {ch_word} · velocity = views/day vs. this
-      channel's own normal ·
-      <a href="/dashboard?niche={niche}">Open the dashboard →</a></div>
+    <div class="hud">
+      <div class="eyebrow"><span class="live-dot"></span>Sector report // {html.escape(niche)}</div>
+      <h1>{html.escape(niche_title)} on YouTube — {dateline} · refreshed continuously</h1>
+      <p class="hook">{insights["hook"]}</p>
+      <p class="lead">{insights["lead"]}</p>
+      {f'<p class="lead">{insights["breadth"]}</p>' if insights["breadth"] else ""}
+      {patterns_html}
+      <p class="action">{action_line}</p>
+      <div class="footer">Scored continuously across <b>{channels_n:,}</b>
+        {html.escape(niche_title)} {ch_word} · velocity = views/day vs. this
+        channel's own normal ·
+        <a href="/dashboard?niche={niche}">Open the dashboard →</a></div>
+    </div>
   </div>
 </body>
 </html>"""
