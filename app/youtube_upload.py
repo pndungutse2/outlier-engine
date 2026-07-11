@@ -25,12 +25,17 @@ UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 # choice the way privacy status below is.
 CATEGORY_ID = "22"
 
-# Uploads via this brand-new pipeline default to unlisted, not public —
-# visible and shareable via the direct link (so it can actually be
-# reviewed), but not blasted to subscribers/the public feed or search.
-# Promote to Public from YouTube Studio once the pipeline's been trusted
-# through a few real runs; this is a one-line change once that's true.
-UPLOAD_PRIVACY_STATUS = "unlisted"
+# YouTube force-locks every video uploaded via an unverified API project
+# (any OAuth client that hasn't passed Google's compliance audit for the
+# youtube.upload scope) to "private", silently overriding whatever
+# privacyStatus is requested here — so this is set to what will actually
+# happen, not "unlisted" as an unfulfilled request. Private videos are
+# still fully visible/manageable from YouTube Studio by the channel owner;
+# promote individual ones to Public/Unlisted by hand there once you trust
+# a run's output. Once the API project passes Google's audit (a separate,
+# optional step — ask the operator if that's worth pursuing), change this
+# to "unlisted" and it'll actually take effect.
+UPLOAD_PRIVACY_STATUS = "private"
 
 
 class YouTubeNotConfigured(Exception):

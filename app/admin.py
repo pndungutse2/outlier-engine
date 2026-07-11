@@ -346,6 +346,29 @@ async def social_caption_post(db: AsyncSession = Depends(get_db)):
     return {"ok": True, **result}
 
 
+@router.get("/social-caption/short.mp4")
+async def social_caption_short_preview(db: AsyncSession = Depends(get_db)):
+    """The exact video POST /social-caption/post-short would upload — as a
+    plain download/inline-playable response, with no YouTube call at all.
+    Lets the operator actually watch it before it ever leaves this server,
+    not just before or after the fact. Regenerated fresh per request, same
+    as the card images — cheap enough (a few ImageDraw calls + a short
+    ffmpeg encode) that caching isn't worth the staleness risk."""
+    items = await top_outlier_per_niche(db)
+    if not items:
+        raise HTTPException(404, "no current outliers to render")
+    slides = carousel_slides(items)
+    try:
+        video_bytes = await render_short_video(slides, items)
+    except ShortsAssemblyError as e:
+        raise HTTPException(500, f"video assembly failed: {e}") from None
+    return Response(
+        content=video_bytes,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'inline; filename="outlier-short-preview.mp4"'},
+    )
+
+
 @router.post("/social-caption/post-short")
 async def social_caption_post_short(db: AsyncSession = Depends(get_db)):
     """Assembles today's carousel slides into a silent vertical slideshow

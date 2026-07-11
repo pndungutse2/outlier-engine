@@ -526,6 +526,10 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
   .post-status {{ margin-left: 10px; font-size: 13px; }}
   .post-status.ok {{ color: #39ff88; }}
   .post-status.bad {{ color: #ff6473; }}
+  #video-preview-wrap {{ margin-top: 12px; display: flex; flex-direction: column;
+    align-items: flex-start; gap: 10px; }}
+  #video-preview {{ width: 220px; border-radius: 10px; border: 1px solid var(--border-strong);
+    background: var(--void); }}
   .gallery-note {{ font-size: 13px; color: var(--text-dim); margin: 18px 0 10px; }}
   .gallery {{ display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; }}
   .slide {{ flex: none; width: 200px; background: var(--panel); border: 1px solid var(--border);
@@ -562,6 +566,16 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
       <span id="post-status" class="post-status"></span>
     </div>
     <div class="post-row">
+      <button id="preview-video-btn" class="dl-btn" type="button" onclick="loadVideoPreview()">
+        Load video preview</button>
+      <span id="preview-video-status" class="post-status"></span>
+      <div id="video-preview-wrap" hidden>
+        <video id="video-preview" controls playsinline></video>
+        <a id="video-download" class="dl-btn small" download="outlier-short-preview.mp4">
+          Download video</a>
+      </div>
+    </div>
+    <div class="post-row">
       <button id="post-short-btn" class="post-btn" type="button" onclick="postShortToYouTube()">
         Post Short to YouTube</button>
       <span id="post-short-status" class="post-status"></span>
@@ -572,6 +586,32 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
     </table>
   </div>
 <script>
+async function loadVideoPreview() {{
+  const btn = document.getElementById("preview-video-btn");
+  const status = document.getElementById("preview-video-status");
+  const wrap = document.getElementById("video-preview-wrap");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Rendering…";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/social-caption/short.mp4");
+    if (!r.ok) {{
+      const body = await r.json().catch(() => ({{}}));
+      throw new Error(body.detail || ("HTTP " + r.status));
+    }}
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    document.getElementById("video-preview").src = url;
+    document.getElementById("video-download").href = url;
+    wrap.hidden = false;
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+
 async function postToInstagram() {{
   const ok = confirm("Post this carousel + caption to Instagram right now? This can't be undone.");
   if (!ok) return;
