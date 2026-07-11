@@ -69,6 +69,12 @@ from app.models import (
 from app.notify import notify_new_subscriber, send_login_link
 from app.patterns import niche_score_benchmark, title_pattern_stats, trending_keywords
 from app.scoring import OUTLIER_THRESHOLD
+from app.social import (
+    render_follow_card,
+    render_overview_card,
+    render_share_card,
+    top_outlier_per_niche,
+)
 from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
 from app.subscribers import subscribe as subscribe_email
@@ -487,6 +493,30 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
     body = "".join(f"<url><loc>{u}</loc></url>" for u in urls)
     xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
     return Response(content=xml, media_type="application/xml")
+
+
+@router.get("/social/card.png", include_in_schema=False)
+async def public_social_card(
+    niche: str | None = None,
+    slide: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Same three card types as /admin/social-caption/card.png, deliberately
+    public and unauthenticated — Instagram's own servers fetch this URL
+    directly when publishing a carousel (app/instagram.py), and can't carry
+    the admin's HTTP Basic credentials. The content here isn't sensitive:
+    it's exactly what's about to be (or already is) posted publicly."""
+    if slide == "follow":
+        return Response(content=render_follow_card(), media_type="image/png")
+    items = await top_outlier_per_niche(db)
+    if niche is not None:
+        match = next((i for i in items if i["niche"] == niche), None)
+        if match is None:
+            raise HTTPException(404, f"no current outlier for niche {niche!r}")
+        return Response(content=render_share_card(match), media_type="image/png")
+    if not items:
+        raise HTTPException(404, "no current outliers to render")
+    return Response(content=render_overview_card(items), media_type="image/png")
 
 
 @router.get("/api/videos/{video_id}/trend")

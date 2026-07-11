@@ -62,6 +62,15 @@ class Settings(BaseSettings):
     smtp_from: str = ""  # defaults to smtp_user if unset
     notify_email: str = ""  # where signup notifications are sent
 
+    # Instagram Graph API (app/instagram.py) — posts the carousel built by
+    # app/social.py. A long-lived token for an Instagram Business/Creator
+    # account (Meta Developer App, instagram_business_content_publish
+    # permission) and that account's numeric ID. Empty token = posting
+    # disabled, same graceful-degradation pattern as Stripe/OpenAI/SMTP —
+    # set once Meta finishes verifying the account.
+    instagram_access_token: str = ""
+    instagram_business_account_id: str = ""
+
 
 settings = Settings()
 

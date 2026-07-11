@@ -23,6 +23,7 @@ from app.db import get_db
 from app.discovery import discover_channels
 from app.explain import backfill_explanations
 from app.ingest import channel_values
+from app.instagram import InstagramNotConfigured, InstagramPublishError, publish_carousel
 from app.models import (
     AppSettings,
     Channel,
@@ -35,6 +36,7 @@ from app.models import (
 )
 from app.social import (
     build_social_caption,
+    carousel_slides,
     render_follow_card,
     render_overview_card,
     render_share_card,
@@ -300,6 +302,41 @@ async def social_caption_card(
     if not items:
         raise HTTPException(404, "no current outliers to render")
     return Response(content=render_overview_card(items), media_type="image/png")
+
+
+# Instagram's servers fetch card images themselves (they don't accept
+# uploads) — has to be the public, unauthenticated route (app/api.py's
+# /social/card.png), not this admin-only one HTTP Basic Auth guards.
+_PUBLIC_CARD_BASE = "https://app.onavani.com/social/card.png"
+
+
+@router.post("/social-caption/post")
+async def social_caption_post(db: AsyncSession = Depends(get_db)):
+    """Publishes today's carousel (same slides /social-caption previews) to
+    Instagram right now. Synchronous and irreversible — the frontend button
+    confirms before calling this; nothing here retries or schedules, one
+    click is one post."""
+    items = await top_outlier_per_niche(db)
+    if not items:
+        raise HTTPException(404, "no current outliers to post")
+    slides = carousel_slides(items)
+    caption = build_social_caption(items)
+
+    def _slide_url(s: dict) -> str:
+        if s["key"] == "follow":
+            return f"{_PUBLIC_CARD_BASE}?slide=follow"
+        if s["key"] == "overview":
+            return _PUBLIC_CARD_BASE
+        return f"{_PUBLIC_CARD_BASE}?niche={s['niche']}"
+
+    image_urls = [_slide_url(s) for s in slides]
+    try:
+        result = await publish_carousel(image_urls, caption)
+    except InstagramNotConfigured as e:
+        raise HTTPException(503, str(e)) from None
+    except InstagramPublishError as e:
+        raise HTTPException(502, f"Instagram publish failed: {e}") from None
+    return {"ok": True, **result}
 
 
 @router.get("/explainer-interest")

@@ -425,19 +425,29 @@ def render_follow_card() -> bytes:
     return _png_bytes(img)
 
 
+# Instagram's own hard cap on carousel size (10 items — see
+# app/instagram.py's matching constant). Reserving one slot each for the
+# overview and follow slides leaves room for this many niche slides;
+# `items` is already score-ranked, so a trim keeps the niches that
+# mattered most today, same precedent as _select_hashtags' cap.
+_MAX_CAROUSEL_ITEMS = 10
+
+
 def carousel_slides(items: list[dict]) -> list[dict]:
     """The full ordered slide list for the Instagram carousel: an overview
     cover, one slide per niche (score-ranked, matching `items`'s order),
     then a follow CTA — the "zoom out, zoom into each sector, ask for the
     follow" shape a scrolling carousel post actually wants, not just a
     single image."""
-    slides = [{"key": "overview", "label": "Overview", "niche": None}]
-    slides += [
+    niche_slides = [
         {"key": it["niche"], "label": _niche_title(it["niche"]), "niche": it["niche"]}
-        for it in items
+        for it in items[: _MAX_CAROUSEL_ITEMS - 2]
     ]
-    slides.append({"key": "follow", "label": "Follow", "niche": None})
-    return slides
+    return (
+        [{"key": "overview", "label": "Overview", "niche": None}]
+        + niche_slides
+        + [{"key": "follow", "label": "Follow", "niche": None}]
+    )
 
 
 def render_social_caption_page(caption: str, items: list[dict]) -> str:
@@ -508,6 +518,12 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
   button:hover, .dl-btn:hover {{ filter: brightness(1.08); }}
   #copied {{ margin-left: 10px; font-size: 13px; color: #39ff88; opacity: 0;
     transition: opacity .2s; }}
+  .post-row {{ margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }}
+  .post-btn {{ background: transparent; border: 1px solid #ff6473; color: #ff6473; }}
+  .post-btn:hover {{ background: #ff6473; color: var(--void); filter: none; }}
+  .post-status {{ margin-left: 10px; font-size: 13px; }}
+  .post-status.ok {{ color: #39ff88; }}
+  .post-status.bad {{ color: #ff6473; }}
   .gallery-note {{ font-size: 13px; color: var(--text-dim); margin: 18px 0 10px; }}
   .gallery {{ display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; }}
   .slide {{ flex: none; width: 200px; background: var(--panel); border: 1px solid var(--border);
@@ -538,10 +554,38 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
         Copy caption</button>
       <span id="copied">Copied!</span>
     </div>
+    <div class="post-row">
+      <button id="post-btn" class="post-btn" type="button" onclick="postToInstagram()">
+        Post to Instagram</button>
+      <span id="post-status" class="post-status"></span>
+    </div>
     <table>
       <tr><th>Niche</th><th>Video</th><th>Channel</th><th>Score</th></tr>
       {rows_html}
     </table>
   </div>
+<script>
+async function postToInstagram() {{
+  const ok = confirm("Post this carousel + caption to Instagram right now? This can't be undone.");
+  if (!ok) return;
+  const btn = document.getElementById("post-btn");
+  const status = document.getElementById("post-status");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Posting…";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/social-caption/post", {{ method: "POST" }});
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    status.textContent = "Posted — " + (body.permalink || ("post id " + body.post_id));
+    status.className = "post-status ok";
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+</script>
 </body>
 </html>"""
