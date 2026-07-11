@@ -636,6 +636,7 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         {
             "video_id": v.id,
             "channel_id": c.id,
+            "niche": c.niche,
             "title": v.title,
             "channel": c.title,
             "url": f"https://youtube.com/watch?v={v.id}",
@@ -664,6 +665,26 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         }
         for s, v, c, vc, expl_status, prev_score, prev_scored_at in score_rows
     ]
+
+    # Rank among this video's *own niche*'s current outliers — cheap to add
+    # since score_stmt above already pulled every niche's latest scores
+    # (niche filtering only narrows what's returned, not what's fetched
+    # from the DB when niche=None), so this is a Python-side grouping over
+    # data already in hand, not a second query. Scoped to is_outlier=True
+    # rows only — "#1 of 12 breakouts", not a rank among the whole scored
+    # corpus, matching how every other niche-relative KPI on this dashboard
+    # already defines "the pool" (see app/patterns.py, app/social.py).
+    niche_rank_pools: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for item in scores:
+        if item["is_outlier"]:
+            niche_rank_pools[(item["niche"], item["method"])].append(item)
+    for pool in niche_rank_pools.values():
+        pool.sort(key=lambda item: item["score"], reverse=True)
+        total = len(pool)
+        for rank, item in enumerate(pool, start=1):
+            item["niche_rank"] = {"rank": rank, "of": total}
+    for item in scores:
+        item.setdefault("niche_rank", None)
 
     # Latest baseline per (channel, metric, format), nested as baselines[metric][format].
     latest_base = (
