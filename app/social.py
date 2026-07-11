@@ -6,6 +6,7 @@ anything — this is raw material, generated on demand, not automation.
 """
 
 import html
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -16,6 +17,22 @@ from app.digest import _niche_title
 from app.models import Channel, OutlierScore, Video
 
 LANDING_URL = "oie.onavani.com"
+
+# Instagram only meaningfully rewards a handful of hashtags — past ~5, more
+# tags reads as stuffing rather than reach, and the fixed four-tag block this
+# used to append (on top of one tag per niche) could blow well past that on
+# any day with several niches breaking out. Two broad, moderately-searched
+# creator/YouTube tags (not mega-saturated ones like #youtube, which bury a
+# post in seconds) plus room for the niches that actually mattered today —
+# the top-scoring niches, not every tracked niche indiscriminately.
+MAX_HASHTAGS = 5
+BROAD_TAGS = ["#youtubegrowth", "#creatoreconomy"]
+
+# Instagram turns ANY "#" immediately followed by a letter/number into a
+# real, clickable hashtag — a video title like "New Drop #3" or a channel
+# name with a stray "#" would silently add tags outside the curated set
+# above, eating into the 5-tag budget without anyone noticing.
+_STRAY_HASH_RE = re.compile(r"#(?=\w)")
 
 
 async def top_outlier_per_niche(db: AsyncSession, method: str = "velocity_v1") -> list[dict]:
@@ -68,6 +85,32 @@ def _hashtag(niche: str) -> str:
     return "#" + niche.replace("-", "")
 
 
+def _sanitize(text: str) -> str:
+    """Strip stray '#'s from freeform text (titles, channel names) before
+    it goes into a caption, so nothing outside the deliberately-chosen
+    hashtag block turns into an accidental tag. Deletes the character
+    rather than escaping it — "Drop #3" reads fine as "Drop 3" in prose,
+    an escaped "#" would just look broken."""
+    return _STRAY_HASH_RE.sub("", text)
+
+
+def _select_hashtags(items: list[dict]) -> list[str]:
+    """Exactly MAX_HASHTAGS or fewer: the fixed broad-reach pair, then
+    niche tags for whichever niches actually had the biggest stories today
+    (items is already score-ranked), not one tag per tracked niche
+    regardless of relevance — cramming in every niche dilutes reach for
+    all of them instead of concentrating it."""
+    niche_tags = []
+    seen = set()
+    for item in items:
+        tag = _hashtag(item["niche"])
+        if tag not in seen:
+            seen.add(tag)
+            niche_tags.append(tag)
+    remaining = max(MAX_HASHTAGS - len(BROAD_TAGS), 0)
+    return BROAD_TAGS + niche_tags[:remaining]
+
+
 def build_social_caption(items: list[dict]) -> str:
     """Deterministic, template-built caption text — no LLM call, since this
     only ever runs when an operator opens the admin page to grab a post,
@@ -77,9 +120,11 @@ def build_social_caption(items: list[dict]) -> str:
     date_str = datetime.now(UTC).strftime("%B %-d")
     lines = [f"\U0001f4c8 Who's breaking out right now — {date_str}", ""]
     for item in items:
+        title = _sanitize(item["title"])
+        channel = _sanitize(item["channel"])
         lines.append(
-            f'\U0001f3c6 {_niche_title(item["niche"])}: "{item["title"]}" — '
-            f'{item["channel"]}, {item["score"]:.0f}x their normal pace'
+            f'\U0001f3c6 {_niche_title(item["niche"])}: "{title}" — '
+            f"{channel}, {item['score']:.0f}x their normal pace"
         )
     lines.append("")
     lines.append(
@@ -87,10 +132,7 @@ def build_social_caption(items: list[dict]) -> str:
         f"everyone else does. Link in bio ({LANDING_URL})."
     )
     lines.append("")
-    lines.append(
-        "#youtube #creatoreconomy #contentstrategy #youtubegrowth "
-        + " ".join(_hashtag(item["niche"]) for item in items)
-    )
+    lines.append(" ".join(_select_hashtags(items)))
     return "\n".join(lines)
 
 
