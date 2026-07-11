@@ -35,6 +35,8 @@ from app.models import (
 )
 from app.social import (
     build_social_caption,
+    render_follow_card,
+    render_overview_card,
     render_share_card,
     render_social_caption_page,
     top_outlier_per_niche,
@@ -276,16 +278,28 @@ async def social_caption_page(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/social-caption/card.png")
-async def social_caption_card(db: AsyncSession = Depends(get_db)):
-    """The single biggest story right now, rendered as a 1080x1080 PNG —
-    the image half of the caption above. Regenerated on every request
-    (cheap: a few ImageDraw calls, no LLM/network work), so it's always
-    current, not cached and going stale between posts."""
+async def social_caption_card(
+    niche: str | None = None,
+    slide: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """One slide of the Instagram carousel, rendered as a 1080x1080 PNG.
+    slide=follow needs no data; slide=overview (also the default, no
+    params) is the cover; niche=<slug> is that niche's own card. Every
+    slide is regenerated on each request (cheap: a few ImageDraw calls,
+    no LLM/network work) rather than cached, so it's never stale between
+    posts."""
+    if slide == "follow":
+        return Response(content=render_follow_card(), media_type="image/png")
     items = await top_outlier_per_niche(db)
+    if niche is not None:
+        match = next((i for i in items if i["niche"] == niche), None)
+        if match is None:
+            raise HTTPException(404, f"no current outlier for niche {niche!r}")
+        return Response(content=render_share_card(match), media_type="image/png")
     if not items:
         raise HTTPException(404, "no current outliers to render")
-    png_bytes = render_share_card(items[0])
-    return Response(content=png_bytes, media_type="image/png")
+    return Response(content=render_overview_card(items), media_type="image/png")
 
 
 @router.get("/explainer-interest")

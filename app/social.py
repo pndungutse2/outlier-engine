@@ -175,6 +175,40 @@ def _card_font(name: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(f"{_FONT_DIR}/{name}", size)
 
 
+def _new_card() -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    img = Image.new("RGB", (_CARD_SIZE, _CARD_SIZE), _VOID)
+    return img, ImageDraw.Draw(img, "RGBA")
+
+
+def _draw_corner_brackets(draw: ImageDraw.ImageDraw, pad: int, bracket: int = 46) -> None:
+    """Top-left and bottom-right only — the same restrained two-corner HUD
+    framing used on every panel across the site, not four (busy at this
+    scale) and not zero (loses the "this is a tracked signal" framing)."""
+    draw.line(
+        [(pad, pad + bracket), (pad, pad), (pad + bracket, pad)], fill=(*_CYAN, 130), width=5
+    )
+    draw.line(
+        [(_CARD_SIZE - pad - bracket, _CARD_SIZE - pad), (_CARD_SIZE - pad, _CARD_SIZE - pad),
+         (_CARD_SIZE - pad, _CARD_SIZE - pad - bracket)],
+        fill=(*_CYAN, 130), width=5,
+    )
+
+
+def _draw_footer(draw: ImageDraw.ImageDraw, pad: int, text: str | None = None) -> None:
+    footer_font = _card_font("LiberationMono-Regular.ttf", 24)
+    draw.text(
+        (pad, _CARD_SIZE - pad - 20),
+        text or f"{LANDING_URL} — tracked live, updated continuously",
+        font=footer_font, fill=(*_TEXT_DIM, 255),
+    )
+
+
+def _png_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _wrap_lines(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -212,34 +246,24 @@ def _wrap_lines(
 
 
 def render_share_card(item: dict) -> bytes:
-    """1080x1080 PNG for the single top story right now. item is one row
-    from top_outlier_per_niche() — {niche, title, channel, score, ...}.
+    """1080x1080 PNG for one niche's top story. item is one row from
+    top_outlier_per_niche() — {niche, title, channel, score, ...}. One
+    slide of the carousel built by render_carousel_slides() below.
 
     Content block height varies with title length (1-3 wrapped lines), so
     it's positioned in two passes: figure out how tall the whole block is
     first, then center it in the space between the top bracket and the
     footer — anchoring everything to a fixed top offset instead left a
     conspicuous empty gap at the bottom on short titles."""
-    img = Image.new("RGB", (_CARD_SIZE, _CARD_SIZE), _VOID)
-    draw = ImageDraw.Draw(img, "RGBA")
+    img, draw = _new_card()
     pad = 80
-
-    bracket = 46
-    draw.line(
-        [(pad, pad + bracket), (pad, pad), (pad + bracket, pad)], fill=(*_CYAN, 130), width=5
-    )
-    draw.line(
-        [(_CARD_SIZE - pad - bracket, _CARD_SIZE - pad), (_CARD_SIZE - pad, _CARD_SIZE - pad),
-         (_CARD_SIZE - pad, _CARD_SIZE - pad - bracket)],
-        fill=(*_CYAN, 130), width=5,
-    )
+    _draw_corner_brackets(draw, pad)
 
     label_font = _card_font("LiberationMono-Bold.ttf", 26)
     score_font = _card_font("LiberationMono-Bold.ttf", 168)
     sub_font = _card_font("LiberationMono-Bold.ttf", 26)
     title_font = _card_font("LiberationSans-Bold.ttf", 46)
     channel_font = _card_font("LiberationSans-Regular.ttf", 32)
-    footer_font = _card_font("LiberationMono-Regular.ttf", 24)
 
     niche_label = f"SECTOR // {item['niche'].upper()}"
     score = item["score"]
@@ -258,7 +282,7 @@ def render_share_card(item: dict) -> bytes:
         + len(title_lines) * title_line_h + gap_d + channel_h
     )
 
-    top_bound = pad + bracket + 30
+    top_bound = pad + 46 + 30
     bottom_bound = _CARD_SIZE - pad - 70  # leaves room for the footer line
     y = top_bound + max(0, (bottom_bound - top_bound - block_height) // 2)
 
@@ -285,15 +309,135 @@ def render_share_card(item: dict) -> bytes:
 
     draw.text((pad, y), channel, font=channel_font, fill=(*_TEXT_DIM, 255))
 
+    _draw_footer(draw, pad)
+    return _png_bytes(img)
+
+
+def render_overview_card(items: list[dict]) -> bytes:
+    """1080x1080 cover slide for the carousel — not a repeat of any single
+    niche's card, but an index of what's inside: how many sectors are
+    breaking out right now and each one's headline number, so a swiper
+    knows what they're about to scroll through."""
+    img, draw = _new_card()
+    pad = 80
+    _draw_corner_brackets(draw, pad)
+
+    eyebrow_font = _card_font("LiberationMono-Bold.ttf", 26)
+    count_font = _card_font("LiberationMono-Bold.ttf", 140)
+    count_label_font = _card_font("LiberationMono-Bold.ttf", 28)
+    row_font = _card_font("LiberationSans-Regular.ttf", 32)
+    row_score_font = _card_font("LiberationMono-Bold.ttf", 32)
+
+    n = len(items)
+    shown = items[:8]
+    overflow = n - len(shown)
+
+    row_h = 54
+    block_height = 34 + 30 + 150 + 24 + 34 + 40 + len(shown) * row_h + (28 if overflow else 0)
+    top_bound = pad + 46 + 30
+    bottom_bound = _CARD_SIZE - pad - 70
+    y = top_bound + max(0, (bottom_bound - top_bound - block_height) // 2)
+
+    draw.text((pad, y), "OUTLIER INTELLIGENCE ENGINE", font=eyebrow_font, fill=(*_VIOLET, 255))
+    y += 34 + 30
+
+    count_text = str(n)
+    for dx, dy, a in [(-3, 0, 20), (3, 0, 20), (0, -3, 20), (0, 3, 20)]:
+        draw.text((pad + dx, y + dy), count_text, font=count_font, fill=(*_CYAN, a))
+    draw.text((pad, y), count_text, font=count_font, fill=(*_CYAN, 255))
+    y += 150 + 24
+
+    sector_word = "SECTOR" if n == 1 else "SECTORS"
     draw.text(
-        (pad, _CARD_SIZE - pad - 20),
-        f"{LANDING_URL} — tracked live, updated continuously",
-        font=footer_font, fill=(*_TEXT_DIM, 255),
+        (pad, y), f"{sector_word} BREAKING OUT RIGHT NOW", font=count_label_font,
+        fill=(*_TEXT_DIM, 255),
+    )
+    y += 34 + 40
+
+    for it in shown:
+        label = _niche_title(it["niche"])
+        score = it["score"]
+        score_text = f"{score:.0f}×" if score >= 10 else f"{score:.1f}×"
+        draw.text((pad, y), label, font=row_font, fill=(*_TEXT, 255))
+        score_w = draw.textlength(score_text, font=row_score_font)
+        draw.text(
+            (_CARD_SIZE - pad - score_w, y + 3), score_text, font=row_score_font,
+            fill=(*_CYAN, 255),
+        )
+        y += row_h
+    if overflow:
+        draw.text(
+            (pad, y), f"+ {overflow} more", font=row_font, fill=(*_TEXT_DIM, 255)
+        )
+
+    _draw_footer(draw, pad, "swipe for each sector's breakout →")
+    return _png_bytes(img)
+
+
+def render_follow_card() -> bytes:
+    """1080x1080 closing slide for the carousel — no live data, just the
+    CTA. The scroll payoff: after N sector slides, tell the swiper what
+    to do next."""
+    img, draw = _new_card()
+    pad = 80
+    _draw_corner_brackets(draw, pad)
+
+    headline_font = _card_font("LiberationSans-Bold.ttf", 56)
+    sub_font = _card_font("LiberationSans-Regular.ttf", 30)
+
+    headline_lines = ["FOLLOW FOR DAILY", "BREAKOUT REPORTS"]
+    sub_lines = _wrap_lines(
+        draw, "New signals detected every day, across every tracked sector.",
+        sub_font, _CARD_SIZE - pad * 2, max_lines=2,
     )
 
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+    mark_h, gap_a = 74, 40
+    headline_line_h, gap_b = 66, 26
+    sub_line_h = 40
+    block_height = (
+        mark_h + gap_a + len(headline_lines) * headline_line_h + gap_b
+        + len(sub_lines) * sub_line_h
+    )
+    top_bound = pad + 46 + 30
+    bottom_bound = _CARD_SIZE - pad - 70
+    y = top_bound + max(0, (bottom_bound - top_bound - block_height) // 2)
+
+    # Brand mark, drawn as a vector diamond rather than a text glyph —
+    # Liberation Sans has no dingbat/geometric-shape coverage, so "◈" as a
+    # font character rendered as an empty tofu box.
+    cx, cy, r = pad + mark_h // 2, y + mark_h // 2, mark_h // 2
+    draw.polygon(
+        [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)],
+        outline=(*_CYAN, 255), width=4,
+    )
+    y += mark_h + gap_a
+
+    for line in headline_lines:
+        draw.text((pad, y), line, font=headline_font, fill=(*_TEXT, 255))
+        y += headline_line_h
+    y += gap_b
+
+    for line in sub_lines:
+        draw.text((pad, y), line, font=sub_font, fill=(*_TEXT_DIM, 255))
+        y += sub_line_h
+
+    _draw_footer(draw, pad)
+    return _png_bytes(img)
+
+
+def carousel_slides(items: list[dict]) -> list[dict]:
+    """The full ordered slide list for the Instagram carousel: an overview
+    cover, one slide per niche (score-ranked, matching `items`'s order),
+    then a follow CTA — the "zoom out, zoom into each sector, ask for the
+    follow" shape a scrolling carousel post actually wants, not just a
+    single image."""
+    slides = [{"key": "overview", "label": "Overview", "niche": None}]
+    slides += [
+        {"key": it["niche"], "label": _niche_title(it["niche"]), "niche": it["niche"]}
+        for it in items
+    ]
+    slides.append({"key": "follow", "label": "Follow", "niche": None})
+    return slides
 
 
 def render_social_caption_page(caption: str, items: list[dict]) -> str:
@@ -309,20 +453,31 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
         for item in items
     )
     caption_escaped = html.escape(caption)
-    has_card = bool(items)
-    card_html = ""
-    if has_card:
-        top = items[0]
-        card_html = f"""
-    <div class="card-preview">
-      <img src="/admin/social-caption/card.png" alt="Share card preview" width="360" height="360" />
-      <div class="card-side">
-        <div class="sub">Top story right now — {html.escape(_niche_title(top['niche']))},
-          {top['score']:.1f}×. Regenerates from live data on every load.</div>
-        <a class="dl-btn" href="/admin/social-caption/card.png" download="outlier-share-card.png">
-          Download image</a>
-      </div>
-    </div>"""
+    slides = carousel_slides(items)
+
+    def _slide_src(s: dict) -> str:
+        if s["key"] == "overview":
+            return "/admin/social-caption/card.png?slide=overview"
+        if s["key"] == "follow":
+            return "/admin/social-caption/card.png?slide=follow"
+        return f"/admin/social-caption/card.png?niche={s['niche']}"
+
+    gallery_html = "".join(
+        f'<div class="slide">'
+        f'<img src="{_slide_src(s)}" alt="{html.escape(s["label"])} slide" '
+        f'width="240" height="240" />'
+        f'<div class="slide-label">{i + 1}. {html.escape(s["label"])}</div>'
+        f'<a class="dl-btn small" href="{_slide_src(s)}" '
+        f'download="outlier-slide-{i + 1}-{s["key"]}.png">Download</a>'
+        f"</div>"
+        for i, s in enumerate(slides)
+    )
+    gallery_note = (
+        f"{len(slides)} slides — post as an Instagram carousel in this order. "
+        "Regenerates from live data on every load."
+        if items
+        else "No current outliers — only the follow slide is available."
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -353,12 +508,15 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
   button:hover, .dl-btn:hover {{ filter: brightness(1.08); }}
   #copied {{ margin-left: 10px; font-size: 13px; color: #39ff88; opacity: 0;
     transition: opacity .2s; }}
-  .card-preview {{ display: flex; gap: 20px; align-items: center; margin-top: 20px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 18px; }}
-  .card-preview img {{ border-radius: 8px; border: 1px solid var(--border-strong); flex: none;
-    width: 220px; height: 220px; }}
-  .card-side {{ min-width: 0; }}
+  .gallery-note {{ font-size: 13px; color: var(--text-dim); margin: 18px 0 10px; }}
+  .gallery {{ display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; }}
+  .slide {{ flex: none; width: 200px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px; text-align: center; }}
+  .slide img {{ width: 100%; height: 180px; object-fit: cover; border-radius: 7px;
+    border: 1px solid var(--border-strong); display: block; }}
+  .slide-label {{ font-size: 12px; color: var(--text-dim); margin: 8px 0 6px;
+    font-family: var(--mono); }}
+  .dl-btn.small {{ margin-top: 0; padding: 6px 12px; font-size: 12px; }}
   table {{ width: 100%; border-collapse: collapse; margin-top: 28px; font-size: 13px; }}
   th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }}
   th {{ color: var(--text-dim); font-weight: 600; text-transform: uppercase; font-size: 11px;
@@ -370,7 +528,8 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
   <div class="wrap">
     <h1>Social caption generator</h1>
     <div class="sub">Today's #1 breakout per tracked niche, ready to paste into Instagram.</div>
-    {card_html}
+    <div class="gallery-note">{gallery_note}</div>
+    <div class="gallery">{gallery_html}</div>
     <textarea id="caption" readonly>{caption_escaped}</textarea>
     <div>
       <button onclick="navigator.clipboard.writeText(document.getElementById('caption').value);
