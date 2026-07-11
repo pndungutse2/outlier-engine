@@ -518,7 +518,9 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
   button:hover, .dl-btn:hover {{ filter: brightness(1.08); }}
   #copied {{ margin-left: 10px; font-size: 13px; color: #39ff88; opacity: 0;
     transition: opacity .2s; }}
-  .post-row {{ margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }}
+  .post-row {{ margin-top: 12px; }}
+  .post-row:first-of-type {{ margin-top: 24px; padding-top: 20px;
+    border-top: 1px solid var(--border); }}
   .post-btn {{ background: transparent; border: 1px solid #ff6473; color: #ff6473; }}
   .post-btn:hover {{ background: #ff6473; color: var(--void); filter: none; }}
   .post-status {{ margin-left: 10px; font-size: 13px; }}
@@ -559,6 +561,11 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
         Post to Instagram</button>
       <span id="post-status" class="post-status"></span>
     </div>
+    <div class="post-row">
+      <button id="post-short-btn" class="post-btn" type="button" onclick="postShortToYouTube()">
+        Post Short to YouTube</button>
+      <span id="post-short-status" class="post-status"></span>
+    </div>
     <table>
       <tr><th>Niche</th><th>Video</th><th>Channel</th><th>Score</th></tr>
       {rows_html}
@@ -578,6 +585,30 @@ async function postToInstagram() {{
     const body = await r.json();
     if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
     status.textContent = "Posted — " + (body.permalink || ("post id " + body.post_id));
+    status.className = "post-status ok";
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+
+async function postShortToYouTube() {{
+  const msg = "Assemble today's carousel into a video and upload it to "
+    + "YouTube as an unlisted Short right now? This can take a minute "
+    + "(video encode + upload) and can't be undone.";
+  if (!confirm(msg)) return;
+  const btn = document.getElementById("post-short-btn");
+  const status = document.getElementById("post-short-status");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Posting… (may take a minute)";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/social-caption/post-short", {{ method: "POST" }});
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    status.textContent = "Uploaded (unlisted) — " + body.url;
     status.className = "post-status ok";
   }} catch (e) {{
     status.textContent = "Failed: " + e.message;

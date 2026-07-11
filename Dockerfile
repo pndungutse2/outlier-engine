@@ -16,8 +16,14 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 # not PIL's tiny built-in bitmap font). A plain font package, not a full
 # headless-browser dependency, on purpose: the card is a handful of text
 # blocks and lines, not a real web page, so Pillow direct-to-PNG is enough.
+#
+# ffmpeg: app/shorts.py assembles the same share-card PNGs into a silent
+# vertical slideshow (YouTube Short) — a plain concat-demuxer image-to-video
+# encode, not transcoding/merging real video streams, so the slim system
+# ffmpeg build here is enough (yt-dlp's tier 3 never needed it: a raw
+# single-stream audio download has nothing to merge).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates unzip fonts-liberation \
+    curl ca-certificates unzip fonts-liberation ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
 ENV PATH="/usr/local/bin:${PATH}"

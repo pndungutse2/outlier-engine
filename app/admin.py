@@ -34,6 +34,7 @@ from app.models import (
     Transcript,
     Video,
 )
+from app.shorts import ShortsAssemblyError, build_short_title, render_short_video
 from app.social import (
     build_social_caption,
     carousel_slides,
@@ -47,6 +48,12 @@ from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
+from app.youtube_upload import (
+    YouTubeNotConfigured,
+    YouTubeUploadError,
+    is_configured,
+    upload_short,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -336,6 +343,40 @@ async def social_caption_post(db: AsyncSession = Depends(get_db)):
         raise HTTPException(503, str(e)) from None
     except InstagramPublishError as e:
         raise HTTPException(502, f"Instagram publish failed: {e}") from None
+    return {"ok": True, **result}
+
+
+@router.post("/social-caption/post-short")
+async def social_caption_post_short(db: AsyncSession = Depends(get_db)):
+    """Assembles today's carousel slides into a silent vertical slideshow
+    (app/shorts.py) and uploads it to YouTube as an unlisted Short. Slower
+    than the Instagram post (ffmpeg encode + upload, not just API calls) —
+    the frontend shows a "Posting…" state for the whole synchronous call,
+    same one-click-one-post shape, no retries or scheduling here."""
+    if not is_configured():
+        raise HTTPException(
+            503,
+            "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
+            "YOUTUBE_OAUTH_REFRESH_TOKEN must all be set",
+        )
+    items = await top_outlier_per_niche(db)
+    if not items:
+        raise HTTPException(404, "no current outliers to post")
+    slides = carousel_slides(items)
+    title = build_short_title(items)
+    description = build_social_caption(items)
+
+    try:
+        video_bytes = await render_short_video(slides, items)
+    except ShortsAssemblyError as e:
+        raise HTTPException(500, f"video assembly failed: {e}") from None
+
+    try:
+        result = await upload_short(video_bytes, title, description)
+    except YouTubeNotConfigured as e:
+        raise HTTPException(503, str(e)) from None
+    except YouTubeUploadError as e:
+        raise HTTPException(502, f"YouTube upload failed: {e}") from None
     return {"ok": True, **result}
 
 

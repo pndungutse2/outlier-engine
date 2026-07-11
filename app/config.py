@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     instagram_access_token: str = ""
     instagram_business_account_id: str = ""
 
+    # YouTube Shorts upload (app/youtube_upload.py) — a different auth model
+    # from youtube_api_key above: that's a read-only API key for the public
+    # Data API (search/channels/videos.list); uploading a video needs OAuth
+    # 2.0 user consent for the channel itself. client_id/secret come from a
+    # Google Cloud OAuth client (Console -> APIs & Services -> Credentials);
+    # refresh_token comes from a one-time consent flow for that channel's
+    # Google account. Empty client_id = uploads disabled, same
+    # graceful-degradation pattern as everywhere else in this app.
+    youtube_oauth_client_id: str = ""
+    youtube_oauth_client_secret: str = ""
+    youtube_oauth_refresh_token: str = ""
+
 
 settings = Settings()
 
