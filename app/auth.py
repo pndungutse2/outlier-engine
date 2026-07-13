@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import LoginToken, Subscriber, UserSession
+from app.notify import send_welcome_email
 from app.subscribers import subscribe as subscribe_email
 
 SESSION_COOKIE = "session"
@@ -30,11 +31,14 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-async def create_login_token(db: AsyncSession, email: str) -> str | None:
+async def create_login_token(db: AsyncSession, email: str, name: str | None = None) -> str | None:
     """Upserts the subscriber and issues a login token — unless one was
     already issued in the last minute, in which case returns None so the
     caller can respond identically either way (no repeat-click spam,
-    no signal about whether this email already has an account)."""
+    no signal about whether this email already has an account). name is
+    optional and only ever fills in a blank — subscribe_email() never
+    overwrites an existing name with None, so a returning user typing
+    their email again without re-entering their name doesn't erase it."""
     email = email.strip().lower()
     recent = (
         await db.execute(
@@ -49,7 +53,7 @@ async def create_login_token(db: AsyncSession, email: str) -> str | None:
     if recent:
         return None
 
-    await subscribe_email(db, email, None, None, source="login")
+    await subscribe_email(db, email, name, None, source="login")
     token = secrets.token_urlsafe(32)
     db.add(LoginToken(email=email, token=token, expires_at=datetime.now(UTC) + LOGIN_TOKEN_TTL))
     await db.commit()
@@ -58,7 +62,10 @@ async def create_login_token(db: AsyncSession, email: str) -> str | None:
 
 async def verify_login_token(db: AsyncSession, token: str) -> str | None:
     """Marks the token used and creates a session. Returns the raw session
-    cookie value, or None if the token is missing/expired/already used."""
+    cookie value, or None if the token is missing/expired/already used.
+    The very first successful verify for a subscriber (welcomed_at still
+    unset) also fires the welcome email — every login after that is a
+    no-op on this front, not a re-send."""
     row = (
         await db.execute(select(LoginToken).where(LoginToken.token == token))
     ).scalar_one_or_none()
@@ -81,7 +88,12 @@ async def verify_login_token(db: AsyncSession, token: str) -> str | None:
             expires_at=now + SESSION_TTL,
         )
     )
+    is_first_ever_login = sub.welcomed_at is None
+    if is_first_ever_login:
+        sub.welcomed_at = now
     await db.commit()
+    if is_first_ever_login:
+        await send_welcome_email(sub.email, sub.name)
     return session_token
 
 

@@ -277,14 +277,18 @@
   .gate-modal h2 { font-size: 17px; margin: 0 0 6px; text-transform: none; letter-spacing: 0; color: var(--text-primary); }
   .gate-modal p { font-size: 13px; color: var(--text-secondary); margin: 0 0 16px; line-height: 1.5; }
   .gate-modal form { display: flex; flex-direction: column; gap: 10px; }
-  .gate-modal input[type="email"] { font-size: 14px; background: var(--void); color: var(--text-primary);
-    border: 1px solid var(--border-strong); border-radius: 7px; padding: 10px 12px; text-align: center;
-    font-family: var(--mono); }
+  .gate-modal input[type="email"], .gate-modal input[type="text"] { font-size: 14px; background: var(--void);
+    color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: 7px; padding: 10px 12px;
+    text-align: center; font-family: var(--mono); }
   .gate-msg { font-size: 12.5px; min-height: 16px; }
   .gate-msg.ok { color: var(--good); }
   .gate-msg.bad { color: var(--critical); }
   .gate-dismiss { margin-top: 14px; background: transparent; border: 0; color: var(--muted);
     font-size: 12px; cursor: pointer; text-decoration: underline; }
+  .danger-link { background: transparent; border: 0; color: var(--muted); font-size: 11.5px;
+    cursor: pointer; text-decoration: underline; padding: 0; }
+  .danger-link:hover { color: var(--critical); }
+  .danger-btn { border-color: var(--critical) !important; color: var(--critical) !important; }
 
   .explain-modal-inner { max-width: 420px; text-align: left; }
   .explain-modal-inner h2 { text-align: center; }
@@ -416,7 +420,8 @@
     .hero-title { font-size: 14.5px; }
 
     /* search inputs at 16px+ so iOS Safari doesn't zoom in on focus */
-    input[type="text"].tsearch, .signup-form input[type="email"], .gate-modal input[type="email"] {
+    input[type="text"].tsearch, .signup-form input[type="email"],
+    .gate-modal input[type="email"], .gate-modal input[type="text"] {
       font-size: 16px;
     }
     .card-head { flex-direction: column; align-items: stretch; }
@@ -643,6 +648,7 @@
     <h2>Keep exploring — free</h2>
     <p>Sign in with just your email, no password. We'll send a one-time link.</p>
     <form id="gate-form">
+      <input type="text" id="gate-name" placeholder="Name (optional)" autocomplete="name" />
       <input type="email" id="gate-email" placeholder="you@example.com" required />
       <button type="submit" class="ghost">Send sign-in link</button>
     </form>
@@ -721,6 +727,20 @@
     </ul>
     <button type="button" class="hero-why-btn" id="upgrade-modal-cta">Upgrade — $9/mo</button>
     <button type="button" class="gate-dismiss" id="upgrade-modal-close">Close</button>
+  </div>
+</div>
+
+<div class="gate-overlay" id="delete-account-modal" hidden>
+  <div class="gate-modal">
+    <h2>Delete your account</h2>
+    <p>This permanently removes your account — alerts, unlocked explanations, and any active
+      subscription is canceled immediately. This can't be undone. Type your email to confirm.</p>
+    <form id="delete-account-form">
+      <input type="email" id="delete-account-email" placeholder="you@example.com" required />
+      <button type="submit" class="ghost danger-btn">Delete my account</button>
+    </form>
+    <div class="gate-msg" id="delete-account-msg"></div>
+    <button type="button" class="gate-dismiss" id="delete-account-dismiss">Cancel</button>
   </div>
 </div>
 
@@ -848,6 +868,15 @@ function showUpgradeModal() {
 }
 function hideUpgradeModal() {
   document.getElementById("upgrade-modal").hidden = true;
+}
+
+function showDeleteAccountModal() {
+  document.getElementById("delete-account-msg").textContent = "";
+  document.getElementById("delete-account-email").value = "";
+  document.getElementById("delete-account-modal").hidden = false;
+}
+function hideDeleteAccountModal() {
+  document.getElementById("delete-account-modal").hidden = true;
 }
 
 // ---------- video/channel score trend ----------
@@ -2175,6 +2204,7 @@ async function startBillingPortal() {
 function renderAccountArea(data) {
   STATE.loggedIn = !!data.logged_in;
   STATE.plan = data.logged_in ? (data.plan || "free") : null;
+  STATE.email = data.logged_in ? data.email : null;
 
   const box = document.getElementById("account-area");
   box.innerHTML = "";
@@ -2197,6 +2227,12 @@ function renderAccountArea(data) {
       location.reload();
     });
     box.appendChild(out);
+    // Deliberately understated — a small text link, not a button matching
+    // "Log out"'s visual weight, so a destructive action isn't as easy to
+    // misclick as a routine one.
+    const del = el("button", { type: "button", class: "danger-link", text: "Delete account" });
+    del.addEventListener("click", showDeleteAccountModal);
+    box.appendChild(del);
   } else {
     const upgrade = el("button", { type: "button", class: "ghost", text: "Upgrade" });
     upgrade.addEventListener("click", showUpgradeModal);
@@ -2318,16 +2354,45 @@ document.getElementById("upgrade-modal-cta").addEventListener("click", () => {
   }
 });
 
+document.getElementById("delete-account-dismiss").addEventListener("click", hideDeleteAccountModal);
+document.getElementById("delete-account-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("delete-account-msg");
+  const confirmEmail = document.getElementById("delete-account-email").value.trim();
+  if (STATE.email && confirmEmail.toLowerCase() !== STATE.email.toLowerCase()) {
+    msg.className = "gate-msg bad";
+    msg.textContent = "That doesn't match the email on this account.";
+    return;
+  }
+  msg.className = "gate-msg"; msg.textContent = "Deleting…";
+  try {
+    const r = await fetch("/account/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm_email: confirmEmail }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+    if (!body.logged_in) { hideDeleteAccountModal(); showGate(); return; }
+    msg.className = "gate-msg ok";
+    msg.textContent = "Account deleted.";
+    setTimeout(() => location.reload(), 900);
+  } catch (err) {
+    msg.className = "gate-msg bad"; msg.textContent = err.message;
+  }
+});
+
 document.getElementById("gate-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = document.getElementById("gate-msg");
   const email = document.getElementById("gate-email").value.trim();
+  const name = document.getElementById("gate-name").value.trim();
   msg.className = "gate-msg"; msg.textContent = "Sending…";
   try {
     const r = await fetch("/auth/request-link", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, name: name || null }),
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);

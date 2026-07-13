@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from starlette.background import BackgroundTask
 
+from app.account import delete_account
 from app.admin_auth import require_admin
 from app.alerts import create_or_update_subscription, delete_subscription, list_subscriptions
 from app.analyze import METHODS
@@ -150,6 +151,7 @@ async def unsubscribe_endpoint(token: str, db: AsyncSession = Depends(get_db)):
 
 class LoginRequestIn(BaseModel):
     email: str
+    name: str | None = None
 
 
 @router.post("/auth/request-link")
@@ -159,9 +161,12 @@ async def request_login_link(
     """Free, passwordless sign-in — email a one-time link. Always responds
     the same way regardless of whether the email is new, already has an
     account, or just requested a link (no enumeration, no repeat-click spam;
-    see app/auth.py's cooldown)."""
+    see app/auth.py's cooldown). name is optional, only ever fills a blank
+    (see create_login_token) — this same endpoint is also how the
+    "resend my link" flow on the failed-verify page re-requests one."""
+    name = (body.name or "").strip() or None
     try:
-        token = await create_login_token(db, body.email)
+        token = await create_login_token(db, body.email, name)
     except InvalidEmail:
         raise HTTPException(
             status_code=422, detail="that doesn't look like a valid email"
@@ -181,11 +186,42 @@ async def request_login_link(
 async def verify_login(token: str, db: AsyncSession = Depends(get_db)):
     session_token = await verify_login_token(db, token)
     if not session_token:
-        style = "font:15px system-ui;padding:40px;text-align:center"
         return (
-            f"<!doctype html><meta charset=utf-8><body style='{style}'>"
-            "This sign-in link is invalid or has expired. "
-            "<a href='/dashboard'>Back to the dashboard</a></body>"
+            "<!doctype html><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>"
+            "body{font:15px system-ui;max-width:420px;margin:80px auto;padding:0 20px;"
+            "text-align:center;color:#141413}"
+            "input{font:14px system-ui;padding:10px 12px;width:100%;box-sizing:border-box;"
+            "border:1px solid #ccc;border-radius:6px;margin-top:14px}"
+            "button{font:600 14px system-ui;padding:10px 16px;width:100%;margin-top:10px;"
+            "border:1px solid #141413;border-radius:6px;background:#141413;color:#fff;"
+            "cursor:pointer}"
+            "button:disabled{opacity:.6;cursor:default}"
+            "p.msg{font-size:13px;min-height:18px;margin-top:10px}"
+            "a{color:#141413}"
+            "</style>"
+            "<p>This sign-in link is invalid or has expired.</p>"
+            "<form id=f><input id=e type=email placeholder='you@example.com' required>"
+            "<button type=submit>Send me a new link</button>"
+            "<p class=msg id=m></p></form>"
+            "<p><a href='/dashboard'>Back to the dashboard</a></p>"
+            "<script>"
+            "document.getElementById('f').addEventListener('submit', async (ev) => {"
+            "ev.preventDefault();"
+            "const btn = ev.target.querySelector('button'), msg = document.getElementById('m');"
+            "btn.disabled = true; msg.textContent = 'Sending…';"
+            "try {"
+            "const r = await fetch('/auth/request-link', {method:'POST',"
+            "headers:{'Content-Type':'application/json'},"
+            "body: JSON.stringify({email: document.getElementById('e').value})});"
+            "if (!r.ok) throw new Error();"
+            "msg.textContent = 'Check your email for a new link.';"
+            "} catch {"
+            "msg.textContent = \"Couldn't send that — try again.\"; btn.disabled = false;"
+            "}"
+            "});"
+            "</script>"
         )
     resp = RedirectResponse(url="/dashboard", status_code=302)
     resp.set_cookie(
@@ -223,6 +259,32 @@ async def logout(
 ):
     await destroy_session(db, session)
     resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+class DeleteAccountIn(BaseModel):
+    confirm_email: str
+
+
+@router.post("/account/delete")
+async def account_delete(
+    body: DeleteAccountIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Self-service "reset account": permanently deletes the signed-in
+    subscriber's data (see app/account.py). Retyping the account's own
+    email is the confirmation step — the passwordless equivalent of
+    re-entering a password before a destructive action, since there's no
+    password to ask for instead."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    if body.confirm_email.strip().lower() != sub.email.lower():
+        raise HTTPException(400, "that email doesn't match your account")
+    await delete_account(db, sub)
+    resp = JSONResponse({"logged_in": True, "deleted": True})
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
 

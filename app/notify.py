@@ -71,6 +71,25 @@ async def send_login_link(email: str, link: str) -> bool:
     )
 
 
+async def send_welcome_email(email: str, name: str | None) -> None:
+    """Fire-and-forget, same as notify_new_subscriber — this fires exactly
+    once per account (app/auth.py's verify_login_token checks and sets
+    Subscriber.welcomed_at before calling this), so a broken mailbox
+    should never block the sign-in it's celebrating."""
+    greeting = f"Hey {name}," if name else "Hey,"
+    await _send(
+        email,
+        "Welcome to Outlier Intelligence Engine",
+        f"{greeting}\n\n"
+        "You're in. A few places to start:\n\n"
+        "- Pick a niche on the dashboard to see what's breaking out right now\n"
+        '- Click "Insights" on any tracked channel for its posting rhythm, growth, '
+        "and what's trending that it hasn't covered yet\n"
+        "- Set up a standing alert so you hear about a new breakout the moment it happens\n\n"
+        "https://app.onavani.com/dashboard",
+    )
+
+
 async def send_outlier_alert(email: str, niche: str, matches: list[dict]) -> bool:
     """Roadmap Reporting — app/alerts.py's check_and_send_alerts: one
     email per subscription per check pass, listing every new outlier

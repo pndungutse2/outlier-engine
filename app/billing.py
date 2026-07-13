@@ -121,6 +121,16 @@ async def create_portal_session(sub: Subscriber, return_url: str) -> str:
     return session.url
 
 
+async def cancel_subscription(sub: Subscriber) -> None:
+    """Cancels immediately, not at period end — used by app/account.py's
+    delete_account(), where "downgrade later" doesn't apply since the
+    account itself is going away. No-op if there's nothing to cancel."""
+    if not sub.stripe_subscription_id:
+        return
+    stripe = _client()
+    await asyncio.to_thread(stripe.Subscription.delete, sub.stripe_subscription_id)
+
+
 def construct_webhook_event(payload: bytes, sig_header: str) -> dict:
     """Verifies the signature (raises if invalid/forged), then returns the
     raw payload re-parsed as a plain dict — NOT the SDK's Event object,

@@ -328,6 +328,10 @@ class Subscriber(Base):
     # /admin/subscribers/{email}/admin-access, never by a webhook, so a
     # Stripe sync can't accidentally clear it. See billing.is_paid().
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set once, the first time a magic-link verify succeeds for this
+    # subscriber (app/auth.py's verify_login_token) — gates the one-time
+    # welcome email so re-logging-in never re-sends it.
+    welcomed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LoginToken(Base):
