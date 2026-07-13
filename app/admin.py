@@ -5,14 +5,17 @@ seeds.yaml/config.py and redeploying. HTTP Basic Auth like /jobs/*.
 
 import csv
 import io
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 import app.api as api_module
 import app.transcribe as transcribe_module
@@ -47,6 +50,7 @@ from app.social import (
 from app.subscribers import digest as build_digest
 from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
+from app.video_download import download_video
 from app.youtube import YouTubeClient
 from app.youtube_upload import (
     YouTubeNotConfigured,
@@ -594,6 +598,27 @@ async def transcript_detail(video_id: str, db: AsyncSession = Depends(get_db)):
         "error": row.error,
         "fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
     }
+
+
+@router.get("/videos/{video_id}/download")
+async def download_tracked_video(video_id: str):
+    """Downloads a tracked video's real file via yt-dlp (video+audio, up
+    to 1080p) so it can be watched locally without opening YouTube — e.g.
+    to review it before commenting. Same anti-bot cookie/PO-token setup
+    as the transcript pipeline's audio-only extraction."""
+    try:
+        path = await download_video(video_id)
+    except Exception as e:
+        raise HTTPException(502, f"download failed: {e}") from None
+    # FileResponse streams the file lazily after this returns, so the temp
+    # dir can't be cleaned up here — schedule it to run once the response
+    # has actually finished sending instead.
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=f"{video_id}.mp4",
+        background=BackgroundTask(shutil.rmtree, Path(path).parent, ignore_errors=True),
+    )
 
 
 @router.post("/transcripts/run")

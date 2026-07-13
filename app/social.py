@@ -459,7 +459,8 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
         f'<td><a href="{item["url"]}" target="_blank" rel="noopener">'
         f"{html.escape(item['title'])}</a></td>"
         f"<td>{html.escape(item['channel'])}</td>"
-        f"<td>{item['score']:.1f}×</td></tr>"
+        f"<td>{item['score']:.1f}×</td>"
+        f'<td><a href="/admin/videos/{item["video_id"]}/download">Download</a></td></tr>'
         for item in items
     )
     caption_escaped = html.escape(caption)
@@ -502,6 +503,11 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
     --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
   }}
   * {{ box-sizing: border-box; }}
+  /* Must win over #video-preview-wrap's own display:flex — an id selector
+     otherwise outranks the browser's default (low-specificity) handling
+     of the hidden attribute, so the preview would show before it's ever
+     loaded. Same rule dashboard.html/settings.html already carry. */
+  [hidden] {{ display: none !important; }}
   body {{ margin: 0; background: var(--void); color: var(--text);
     font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased; }}
@@ -581,7 +587,7 @@ def render_social_caption_page(caption: str, items: list[dict]) -> str:
       <span id="post-short-status" class="post-status"></span>
     </div>
     <table>
-      <tr><th>Niche</th><th>Video</th><th>Channel</th><th>Score</th></tr>
+      <tr><th>Niche</th><th>Video</th><th>Channel</th><th>Score</th><th></th></tr>
       {rows_html}
     </table>
   </div>
