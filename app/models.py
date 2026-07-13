@@ -171,6 +171,40 @@ class VideoTopic(Base):
     __table_args__ = (Index("ix_video_topics_lookup", "video_id", "topic_id", unique=True),)
 
 
+class DiscoveredVideo(Base):
+    """Roadmap M8 — System 1, video-level discovery: a breakout video from
+    a channel we don't track yet, found by keyword-searching videos
+    directly rather than the normal per-channel refresh loop (which only
+    ever sees videos from channels already in Channel). Deliberately its
+    own table, not folded into Video/OutlierScore — these aren't tracked,
+    refreshed, or scored by the rest of the pipeline, just a
+    surfaced-once candidate list a customer can act on or dismiss.
+    breakout_ratio (view_count / channel subscriber_count at discovery
+    time) is a crude, self-contained signal that needs no historical
+    baseline — a video already outperforming its own channel's total
+    subscriber count within days of posting doesn't need a stored
+    baseline to look unusual."""
+
+    __tablename__ = "discovered_videos"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    channel_id: Mapped[str] = mapped_column(String(32))
+    channel_title: Mapped[str] = mapped_column(String(200))
+    niche: Mapped[str] = mapped_column(String(50), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    view_count: Mapped[int] = mapped_column(BigInteger)
+    subscriber_count: Mapped[int] = mapped_column(BigInteger)
+    breakout_ratio: Mapped[float] = mapped_column(Float)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    __table_args__ = (Index("ix_discovered_videos_niche_dismissed", "niche", "dismissed"),)
+
+
 class ChannelBaseline(Base):
     __tablename__ = "channel_baselines"
 
@@ -217,6 +251,7 @@ class Niche(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     last_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_video_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AppSettings(Base):
@@ -234,12 +269,23 @@ class AppSettings(Base):
     discovery_min_videos: Mapped[int] = mapped_column(Integer, default=10)
     discovery_max_new_per_niche: Mapped[int] = mapped_column(Integer, default=5)
     discovery_queries_per_niche: Mapped[int] = mapped_column(Integer, default=2)
+    # Roadmap M8 — video-level discovery (search.list?type=video), separate
+    # knobs from channel discovery above since it's a different quota-cost
+    # shape and a different quality bar (a crude view/subscriber ratio, not
+    # a subscriber-count floor).
+    video_discovery_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    video_discovery_interval_days: Mapped[int] = mapped_column(Integer, default=7)
+    video_discovery_max_age_days: Mapped[int] = mapped_column(Integer, default=14)
+    video_discovery_min_views: Mapped[int] = mapped_column(Integer, default=1000)
+    video_discovery_breakout_ratio: Mapped[float] = mapped_column(Float, default=2.0)
+    video_discovery_max_per_niche: Mapped[int] = mapped_column(Integer, default=10)
     transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     transcription_max_per_run: Mapped[int] = mapped_column(Integer, default=5)
     explanation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     explanation_max_per_run: Mapped[int] = mapped_column(Integer, default=20)
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_video_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_transcription_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_explanation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(

@@ -64,6 +64,7 @@ from app.explain import explain_video
 from app.models import (
     Channel,
     ChannelBaseline,
+    DiscoveredVideo,
     ExplainerInterest,
     Explanation,
     OutlierScore,
@@ -704,6 +705,21 @@ async def channel_cadence_endpoint(channel_id: str, db: AsyncSession = Depends(g
     return await channel_cadence(db, channel_id)
 
 
+@router.get("/api/channels/{channel_id}/patterns")
+async def channel_patterns(
+    channel_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+):
+    """Roadmap M7: this channel's own title-pattern breakdown — same
+    comparison app/patterns.py's title_pattern_stats already does
+    niche-wide, just scoped to one channel's own scored videos instead."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+    return await title_pattern_stats(db, method, channel_id=channel_id)
+
+
 async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
     """Headline counts, the latest score per video (with age + views for the
     scatter/leaderboard), and the latest baseline per channel/format. Pass
@@ -919,6 +935,36 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         # topics; "this is also trending in Y" is what's new here.
         cross_niche = await cross_niche_topics(db, method="velocity_v1")
 
+    # Roadmap M8: "you don't track this channel yet, but it just broke
+    # out" alerts — non-dismissed DiscoveredVideo rows, scoped to the
+    # current niche the same way everything else on this payload is.
+    # Empty until video_discovery_enabled is turned on in /settings (off
+    # by default, same convention as every other backfill job) and a
+    # scan has actually run.
+    discovered_stmt = (
+        select(DiscoveredVideo)
+        .where(DiscoveredVideo.dismissed.is_(False))
+        .order_by(DiscoveredVideo.breakout_ratio.desc())
+        .limit(10)
+    )
+    if niche is not None:
+        discovered_stmt = discovered_stmt.where(DiscoveredVideo.niche == niche)
+    discovered_rows = (await db.execute(discovered_stmt)).scalars().all()
+    discovered_videos = [
+        {
+            "video_id": d.video_id,
+            "url": f"https://youtube.com/watch?v={d.video_id}",
+            "channel_title": d.channel_title,
+            "niche": d.niche,
+            "title": d.title,
+            "view_count": d.view_count,
+            "subscriber_count": d.subscriber_count,
+            "breakout_ratio": round(d.breakout_ratio, 2),
+            "published_at": d.published_at.isoformat(),
+        }
+        for d in discovered_rows
+    ]
+
     return {
         "generated_at": now.isoformat(),
         "methods": {"velocity_v1": "velocity", "median_ratio_v1": "views"},
@@ -937,4 +983,5 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         "title_patterns": title_patterns,
         "keyword_trends": keyword_trends,
         "cross_niche_topics": cross_niche,
+        "discovered_videos": discovered_videos,
     }

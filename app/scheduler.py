@@ -20,7 +20,7 @@ from sqlalchemy import select
 from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import SessionLocal
-from app.discovery import discover_all_active_niches
+from app.discovery import discover_all_active_niches, discover_breakout_videos_all_active_niches
 from app.explain import backfill_explanations
 from app.ingest import refresh_all
 from app.models import AppSettings
@@ -78,6 +78,21 @@ async def heartbeat() -> None:
             finally:
                 await yt.close()
             cfg.last_discovery_at = now
+            await db.commit()
+
+        video_interval = timedelta(days=cfg.video_discovery_interval_days)
+        video_discovery_due = cfg.last_video_discovery_at is None or (
+            now - cfg.last_video_discovery_at >= video_interval
+        )
+        due_video_discovery = cfg.video_discovery_enabled and video_discovery_due
+        if due_video_discovery:
+            logger.info("Heartbeat: video discovery due")
+            yt = YouTubeClient()
+            try:
+                await discover_breakout_videos_all_active_niches(db, yt, cfg)
+            finally:
+                await yt.close()
+            cfg.last_video_discovery_at = now
             await db.commit()
 
         if cfg.transcription_enabled:

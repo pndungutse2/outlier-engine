@@ -64,10 +64,18 @@ def _avg_word_count(flags: list[dict]) -> float:
     return (sum(f["word_count"] for f in flags) / len(flags)) if flags else 0.0
 
 
-async def title_pattern_stats(db: AsyncSession, method: str, niche: str | None = None) -> dict:
+async def title_pattern_stats(
+    db: AsyncSession, method: str, niche: str | None = None, channel_id: str | None = None
+) -> dict:
     """Latest-per-video title, joined to whether that video is currently
     flagged an outlier for `method` — compares pattern rates between the
-    two groups."""
+    two groups. channel_id (roadmap M7) reuses this exact same comparison
+    at a different grain — "what works for this channel specifically"
+    instead of the whole niche — by adding one more filter, not new
+    logic; sample sizes will naturally run smaller per-channel than
+    per-niche, which is why the caller (the dashboard's channel insights
+    modal) has its own low-sample guard rather than this function
+    fabricating a floor."""
     latest = (
         select(OutlierScore)
         .distinct(OutlierScore.video_id)
@@ -76,13 +84,11 @@ async def title_pattern_stats(db: AsyncSession, method: str, niche: str | None =
         .subquery()
     )
     score = aliased(OutlierScore, latest)
-    stmt = (
-        select(Video.title, score.is_outlier)
-        .join(score, score.video_id == Video.id)
-        .join(Channel, Channel.id == Video.channel_id)
-    )
+    stmt = select(Video.title, score.is_outlier).join(score, score.video_id == Video.id)
     if niche is not None:
-        stmt = stmt.where(Channel.niche == niche)
+        stmt = stmt.join(Channel, Channel.id == Video.channel_id).where(Channel.niche == niche)
+    if channel_id is not None:
+        stmt = stmt.where(Video.channel_id == channel_id)
     rows = (await db.execute(stmt)).all()
 
     if not rows:

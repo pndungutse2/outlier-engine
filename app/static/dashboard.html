@@ -323,6 +323,17 @@
   .cross-niche-count { font-size: 11px; font-weight: 700; color: var(--series-1); font-family: var(--mono); }
   .cross-niche-niches { font-size: 12px; color: var(--text-secondary); }
 
+  /* ---------- roadmap M8: untracked-channel breakout alerts ---------- */
+  .discovered-row { display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .discovered-row:last-child { border-bottom: none; }
+  .discovered-row-title { font-size: 13.5px; font-weight: 600; }
+  .discovered-row-title a { color: inherit; text-decoration: none; }
+  .discovered-row-title a:hover { text-decoration: underline; }
+  .discovered-row-meta { font-size: 12px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+  .discovered-ratio { font-size: 11px; font-weight: 700; color: var(--series-1); white-space: nowrap;
+    font-family: var(--mono); }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -490,6 +501,13 @@
       <div id="cross-niche-list"></div>
     </div>
 
+    <div class="card" id="discovered-card" hidden>
+      <h2>You don't track these channels yet</h2>
+      <p class="note">Videos already outperforming their own channel's subscriber count, from channels outside the
+        tracked list — a crude signal (view count vs. subscribers), not a scored baseline.</p>
+      <div id="discovered-list"></div>
+    </div>
+
     <div class="kpis" id="kpis"></div>
 
     <div class="card hero-card" id="hero"></div>
@@ -615,6 +633,10 @@
     <div class="trend-section">
       <h3>Channels like this one</h3>
       <div id="insights-similar"></div>
+    </div>
+    <div class="trend-section">
+      <h3>What works for this channel</h3>
+      <div id="insights-patterns"></div>
     </div>
     <button type="button" class="gate-dismiss" id="insights-close">Close</button>
   </div>
@@ -869,23 +891,73 @@ function renderSimilarChannels(container, similar) {
     container.appendChild(row);
   });
 }
+// Roadmap M7 — reuses the same significant-pattern selection as
+// renderPatternsStory (PATTERN_MIN_GAP, sorted by |gap|) but scoped to
+// one channel's own scored videos instead of a whole niche, with copy
+// to match; kept separate from renderPatternsStory rather than
+// generalizing it, since that function's niche-pooling guard/keyword
+// integration don't apply here.
+function renderChannelPatterns(container, titleData) {
+  container.innerHTML = "";
+  if (!titleData || !titleData.sample_size) {
+    container.appendChild(el("div", { class: "trend-empty", text: "Not enough scored videos for this channel yet to spot its own patterns." }));
+    return;
+  }
+  if (!titleData.outlier_count) {
+    container.appendChild(el("div", { class: "trend-empty", text: "This channel doesn't have any outliers yet — once it does, its own title patterns will show up here." }));
+    return;
+  }
+  const sigPatterns = titleData.patterns
+    .map(p => ({ ...p, gap: p.breakout_rate - p.baseline_rate }))
+    .filter(p => Math.abs(p.gap) >= PATTERN_MIN_GAP)
+    .sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
+  const wordGapSignificant = Math.abs(titleData.avg_word_count_breakout - titleData.avg_word_count_baseline) >= 1;
+
+  if (!sigPatterns.length && !wordGapSignificant) {
+    container.appendChild(el("div", { class: "trend-empty", text: "No strong title patterns yet for this channel specifically — its breakouts look about the same as its uploads overall." }));
+    return;
+  }
+
+  const lead = sigPatterns[0];
+  if (lead) {
+    const up = lead.gap > 0;
+    const pct = Math.round(lead.breakout_rate * 100), basePct = Math.round(lead.baseline_rate * 100);
+    container.appendChild(el("p", { class: "insight-lead",
+      text: `This channel's own breakouts are ${up ? "far more" : "notably less"} likely to ${lead.label} — ${pct}% do, versus ${basePct}% across its uploads overall.` }));
+  }
+  const lines = el("ul", { class: "insight-lines" });
+  sigPatterns.slice(lead ? 1 : 0).forEach((p) => {
+    const up = p.gap > 0;
+    const pct = Math.round(p.breakout_rate * 100), basePct = Math.round(p.baseline_rate * 100);
+    lines.appendChild(el("li", { text: `Also ${up ? "more" : "less"} likely to ${p.label} (${pct}% vs ${basePct}% baseline).` }));
+  });
+  if (wordGapSignificant) {
+    const longer = titleData.avg_word_count_breakout > titleData.avg_word_count_baseline;
+    lines.appendChild(el("li", { text: `Its breakout titles also run ${longer ? "longer" : "shorter"} — ${titleData.avg_word_count_breakout} words on average, versus ${titleData.avg_word_count_baseline} normally.` }));
+  }
+  if (lines.children.length) container.appendChild(lines);
+}
 async function showInsightsModal(channelId, title) {
   document.getElementById("insights-channel-title").textContent = title;
   const cadenceBox = document.getElementById("insights-cadence");
   const formatBox = document.getElementById("insights-format");
   const similarBox = document.getElementById("insights-similar");
-  cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; similarBox.innerHTML = "";
+  const patternsBox = document.getElementById("insights-patterns");
+  cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; similarBox.innerHTML = ""; patternsBox.innerHTML = "";
   document.getElementById("insights-modal").hidden = false;
   try {
-    const [cadenceRes, similarRes] = await Promise.all([
+    const [cadenceRes, similarRes, patternsRes] = await Promise.all([
       fetch(`/api/channels/${encodeURIComponent(channelId)}/cadence`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/similar`),
+      fetch(`/api/channels/${encodeURIComponent(channelId)}/patterns?method=${encodeURIComponent(STATE.method)}`),
     ]);
-    if (!cadenceRes.ok || !similarRes.ok) throw new Error("HTTP error");
+    if (!cadenceRes.ok || !similarRes.ok || !patternsRes.ok) throw new Error("HTTP error");
     const cadence = await cadenceRes.json();
     const similar = await similarRes.json();
+    const patterns = await patternsRes.json();
     renderCadence(cadenceBox, formatBox, cadence);
     renderSimilarChannels(similarBox, similar.similar);
+    renderChannelPatterns(patternsBox, patterns);
   } catch {
     cadenceBox.appendChild(el("div", { class: "trend-empty", text: "Couldn't load channel insights — try again in a bit." }));
   }
@@ -1288,6 +1360,33 @@ function renderCrossNicheTopics(card, listContainer, topics) {
   });
 }
 
+// Roadmap M8: breakout videos on channels not yet tracked (see
+// app/discovery.py's discover_breakout_videos) — breakout_ratio is
+// view_count / subscriber_count at discovery time, a crude signal with
+// no historical baseline behind it (unlike everything else on this
+// dashboard, which is scored against a stored per-channel baseline).
+function renderDiscoveredVideos(card, listContainer, discovered) {
+  listContainer.innerHTML = "";
+  if (!discovered || !discovered.length) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  discovered.forEach((d) => {
+    const ageDays = Math.max(0, Math.floor((Date.now() - new Date(d.published_at)) / 86400000));
+    const row = el("div", { class: "discovered-row" });
+    row.appendChild(el("div", {}, [
+      el("div", { class: "discovered-row-title" }, [
+        el("a", { href: d.url, target: "_blank", rel: "noopener", text: d.title }),
+      ]),
+      el("div", { class: "discovered-row-meta",
+        text: `${d.channel_title} · ${comma(d.view_count)} views · ${comma(d.subscriber_count)} subs · ${ageDays}d old` }),
+    ]));
+    row.appendChild(el("span", { class: "discovered-ratio", text: `${d.breakout_ratio.toFixed(1)}× subs` }));
+    listContainer.appendChild(row);
+  });
+}
+
 // ---------- sortable tables ----------
 const SORT = { leaderboard: { key: "score", dir: "desc" }, channels: { key: "subscriber_count", dir: "desc" } };
 const SEARCH = { leaderboard: "", channels: "" };
@@ -1596,6 +1695,11 @@ function render(opts = {}) {
     document.getElementById("cross-niche-card"),
     document.getElementById("cross-niche-list"),
     d.cross_niche_topics
+  );
+  renderDiscoveredVideos(
+    document.getElementById("discovered-card"),
+    document.getElementById("discovered-list"),
+    d.discovered_videos
   );
 }
 

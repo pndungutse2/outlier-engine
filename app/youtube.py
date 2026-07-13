@@ -88,6 +88,30 @@ class YouTubeClient:
             if it.get("id", {}).get("channelId")
         ]
 
+    async def search_videos(
+        self, query: str, max_results: int = 25, published_after: str | None = None
+    ) -> list[str]:
+        """Video ids matching a keyword search, most-viewed first — roadmap
+        M8's video-level discovery (finding breakout videos on channels we
+        don't track yet), not the daily loop. Same 100-unit cost as
+        search_channels regardless of maxResults; published_after (RFC
+        3339, e.g. "2026-07-01T00:00:00Z") bounds the search to recent
+        uploads so a niche's whole upload history isn't reconsidered every
+        pass."""
+        params = {
+            "part": "snippet",
+            "q": query,
+            "type": "video",
+            "order": "viewCount",
+            "maxResults": min(max_results, 50),
+        }
+        if published_after is not None:
+            params["publishedAfter"] = published_after
+        data = await self._get("search", **params)
+        return [
+            it["id"]["videoId"] for it in data.get("items", []) if it.get("id", {}).get("videoId")
+        ]
+
     async def channels_by_ids(self, ids: list[str]) -> list[dict]:
         out = []
         for batch in chunked(ids):

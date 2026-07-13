@@ -23,13 +23,14 @@ from app.admin_auth import require_admin
 from app.auth import ONLINE_THRESHOLD
 from app.config import settings
 from app.db import get_db
-from app.discovery import discover_channels
+from app.discovery import discover_breakout_videos, discover_channels
 from app.explain import backfill_explanations
 from app.ingest import channel_values
 from app.instagram import InstagramNotConfigured, InstagramPublishError, publish_carousel
 from app.models import (
     AppSettings,
     Channel,
+    DiscoveredVideo,
     ExplainerInterest,
     Explanation,
     Niche,
@@ -85,6 +86,9 @@ def _niche_dict(n: Niche, channel_count: int = 0) -> dict:
         "active": n.active,
         "channel_count": channel_count,
         "last_discovered_at": n.last_discovered_at.isoformat() if n.last_discovered_at else None,
+        "last_video_discovered_at": (
+            n.last_video_discovered_at.isoformat() if n.last_video_discovered_at else None
+        ),
     }
 
 
@@ -97,6 +101,12 @@ class SettingsIn(BaseModel):
     discovery_min_videos: int | None = Field(default=None, ge=0)
     discovery_max_new_per_niche: int | None = Field(default=None, ge=0, le=50)
     discovery_queries_per_niche: int | None = Field(default=None, ge=0, le=10)
+    video_discovery_enabled: bool | None = None
+    video_discovery_interval_days: int | None = Field(default=None, ge=1, le=90)
+    video_discovery_max_age_days: int | None = Field(default=None, ge=1, le=90)
+    video_discovery_min_views: int | None = Field(default=None, ge=0)
+    video_discovery_breakout_ratio: float | None = Field(default=None, ge=0)
+    video_discovery_max_per_niche: int | None = Field(default=None, ge=0, le=50)
     transcription_enabled: bool | None = None
     transcription_max_per_run: int | None = Field(default=None, ge=0, le=50)
     explanation_enabled: bool | None = None
@@ -173,6 +183,72 @@ async def run_niche_discovery(slug: str, db: AsyncSession = Depends(get_db)):
         return await discover_channels(db, yt, n, cfg)
     finally:
         await yt.close()
+
+
+@router.post("/niches/{slug}/discover-videos")
+async def run_niche_video_discovery(slug: str, db: AsyncSession = Depends(get_db)):
+    """Roadmap M8: manual per-niche trigger for video-level discovery —
+    same underlying call the scheduler makes when
+    app_settings.video_discovery_enabled is on."""
+    n = await db.get(Niche, slug)
+    if n is None:
+        raise HTTPException(404, "niche not found")
+    cfg = await get_app_settings(db)
+    yt = YouTubeClient()
+    try:
+        return await discover_breakout_videos(db, yt, n, cfg)
+    finally:
+        await yt.close()
+
+
+def _discovered_video_dict(d: DiscoveredVideo) -> dict:
+    return {
+        "video_id": d.video_id,
+        "channel_id": d.channel_id,
+        "channel_title": d.channel_title,
+        "niche": d.niche,
+        "title": d.title,
+        "view_count": d.view_count,
+        "subscriber_count": d.subscriber_count,
+        "breakout_ratio": round(d.breakout_ratio, 2),
+        "published_at": d.published_at.isoformat(),
+        "discovered_at": d.discovered_at.isoformat() if d.discovered_at else None,
+        "dismissed": d.dismissed,
+    }
+
+
+@router.get("/discovered-videos")
+async def list_discovered_videos(
+    niche: str | None = None, include_dismissed: bool = False, db: AsyncSession = Depends(get_db)
+):
+    """Roadmap M8: the operator view of every surfaced candidate,
+    dismissed or not — the public GET /api/discovered-videos (app/api.py)
+    is the customer-facing, non-dismissed-only version of this same
+    table."""
+    stmt = select(DiscoveredVideo).order_by(DiscoveredVideo.breakout_ratio.desc())
+    if niche is not None:
+        stmt = stmt.where(DiscoveredVideo.niche == niche)
+    if not include_dismissed:
+        stmt = stmt.where(DiscoveredVideo.dismissed.is_(False))
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_discovered_video_dict(d) for d in rows]
+
+
+@router.post("/discovered-videos/{video_id}/dismiss")
+async def dismiss_discovered_video(video_id: str, db: AsyncSession = Depends(get_db)):
+    """Marks a surfaced candidate as reviewed/not-relevant so it stops
+    showing up on the public dashboard's alert card. Rediscovering the
+    same video on a later pass does not un-dismiss it (see
+    discover_breakout_videos' update_values, which never touches
+    `dismissed`)."""
+    d = (
+        await db.execute(select(DiscoveredVideo).where(DiscoveredVideo.video_id == video_id))
+    ).scalar_one_or_none()
+    if d is None:
+        raise HTTPException(404, f"no discovered video with id {video_id!r}")
+    d.dismissed = True
+    await db.commit()
+    return {"video_id": video_id, "dismissed": True}
 
 
 class AddChannelIn(BaseModel):
