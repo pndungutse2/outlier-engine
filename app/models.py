@@ -51,6 +51,13 @@ class Video(Base):
     id: Mapped[str] = mapped_column(String(16), primary_key=True)  # YouTube video id
     channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), index=True)
     title: Mapped[str] = mapped_column(String(300))
+    # Roadmap M1: title alone was the only text every content-pattern feature
+    # (app/patterns.py) had to work with — description/tags were fetched by
+    # the YouTube API response all along (snippet part) but never parsed out
+    # or stored. Text, not a capped String: descriptions run up to ~5000
+    # chars and truncating would just corrupt future NLP over this field.
+    description: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list] = mapped_column(JSONB, default=list)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
     is_short: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -72,6 +79,28 @@ class StatSnapshot(Base):
     comment_count: Mapped[int | None] = mapped_column(BigInteger)
 
     __table_args__ = (Index("ix_snapshots_video_time", "video_id", "captured_at"),)
+
+
+class ChannelSnapshot(Base):
+    """Roadmap M2: the channel-level analog of StatSnapshot — subscriber/
+    video count over time, append-only. Channel.subscriber_count is a
+    single mutable field with no history (and, before this milestone, was
+    only ever set once at add-time, never refreshed — see
+    app/ingest.py's refresh_channel_stats()), so "is this channel growing"
+    was unanswerable. This is what makes growth-trajectory analysis
+    (Creator Intelligence, roadmap M9) possible at all."""
+
+    __tablename__ = "channel_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), index=True)
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    subscriber_count: Mapped[int | None] = mapped_column(BigInteger)
+    video_count: Mapped[int | None] = mapped_column(Integer)
+
+    __table_args__ = (Index("ix_channel_snapshots_channel_time", "channel_id", "captured_at"),)
 
 
 class ChannelBaseline(Base):

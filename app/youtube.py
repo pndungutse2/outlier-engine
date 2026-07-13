@@ -6,7 +6,10 @@ Quota economics (10,000 units/day free):
     playlistItems.list   = 1 unit  (50 items per page)
     videos.list          = 1 unit  (up to 50 ids per call)
 
-Daily refresh of 100 channels ≈ 100 playlist calls + ~20 stats batches ≈ 120 units.
+Daily refresh of 100 channels ≈ 100 playlist calls + ~20 video-stats batches
++ 2 channel-stats batches (channels.list in batches of 50, added for roadmap
+M2's subscriber-history tracking — app/ingest.py's refresh_channel_stats())
+≈ 122 units.
 """
 
 import re

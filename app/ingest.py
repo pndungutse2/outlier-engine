@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Channel, StatSnapshot, Video
+from app.models import Channel, ChannelSnapshot, StatSnapshot, Video
 from app.youtube import SHORT_MAX_SECONDS, YouTubeClient, parse_duration
 
 logger = logging.getLogger("uvicorn.error")
@@ -58,6 +58,12 @@ async def refresh_channel(db: AsyncSession, yt: YouTubeClient, channel: Channel)
             "id": item["id"],
             "channel_id": channel.id,
             "title": item["snippet"]["title"][:300],
+            # Roadmap M1: already present in every videos.list response
+            # (part=snippet already requested below) — just never parsed
+            # out before. tags is absent from the response entirely when a
+            # video has none, hence the .get with a list default.
+            "description": item["snippet"].get("description"),
+            "tags": item["snippet"].get("tags", []),
             "published_at": datetime.fromisoformat(item["snippet"]["publishedAt"]),
             "duration_seconds": duration,
             "is_short": duration is not None and duration <= SHORT_MAX_SECONDS,
@@ -81,6 +87,35 @@ async def refresh_channel(db: AsyncSession, yt: YouTubeClient, channel: Channel)
     return len(items)
 
 
+async def refresh_channel_stats(db: AsyncSession, yt: YouTubeClient, channel_ids: list[str]) -> int:
+    """Roadmap M2: batched channels.list call for every tracked channel —
+    updates each Channel's subscriber_count/video_count in place AND
+    appends a ChannelSnapshot row. Before this, nothing ever refreshed
+    those fields after a channel was first added — channel_values() is
+    only ever called from seed/discovery (app/admin.py, app/discovery.py),
+    so subscriber_count was a permanent snapshot of "however many
+    subscribers this channel had when someone added it," never a current
+    value, and there was no way to ask "is this channel growing" at all.
+    Batched via chunked() the same way videos_by_ids() already is:
+    ~2 quota units per 100 channels, not 1 per channel."""
+    items = await yt.channels_by_ids(channel_ids)
+    updated = 0
+    for item in items:
+        stats = item.get("statistics", {})
+        subs = int(stats.get("subscriberCount", 0)) or None
+        vids = int(stats.get("videoCount", 0)) or None
+        result = await db.execute(select(Channel).where(Channel.id == item["id"]))
+        channel = result.scalar_one_or_none()
+        if channel is None:
+            continue
+        channel.subscriber_count = subs
+        channel.video_count = vids
+        db.add(ChannelSnapshot(channel_id=item["id"], subscriber_count=subs, video_count=vids))
+        updated += 1
+    await db.commit()
+    return updated
+
+
 async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
     """Refresh every tracked channel. Returns a small report incl. quota spent.
 
@@ -89,6 +124,14 @@ async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
     the whole batch when everything else here is designed to be safe to re-run.
     """
     channel_ids = (await db.execute(select(Channel.id))).scalars().all()
+
+    try:
+        channels_stats_updated = await refresh_channel_stats(db, yt, list(channel_ids))
+    except Exception:
+        await db.rollback()
+        logger.exception("Channel stats refresh failed — continuing with video refresh")
+        channels_stats_updated = 0
+
     total_videos = 0
     failed = []
     for channel_id in channel_ids:
@@ -113,6 +156,7 @@ async def refresh_all(db: AsyncSession, yt: YouTubeClient) -> dict:
         "channels_refreshed": len(channel_ids) - len(failed),
         "channels_failed": len(failed),
         "failed": failed,
+        "channels_stats_updated": channels_stats_updated,
         "videos_snapshotted": total_videos,
         "quota_used": yt.quota_used,
     }
