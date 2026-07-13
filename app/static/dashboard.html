@@ -576,6 +576,7 @@
       <li>Unlimited "why is this breaking out?" explanations</li>
       <li>Filter the dashboard by video age</li>
       <li>Filter the dashboard by view count</li>
+      <li>Download the original video for any tracked outlier</li>
     </ul>
     <button type="button" class="hero-why-btn" id="upgrade-modal-cta">Upgrade — $9/mo</button>
     <button type="button" class="gate-dismiss" id="upgrade-modal-close">Close</button>
@@ -773,6 +774,29 @@ function trendButton(videoId, title, channel) {
     e.preventDefault();
     e.stopPropagation();
     showTrendModal(videoId, title, channel);
+  });
+  return btn;
+}
+
+// Paid-only, backend-enforced (app/api.py's GET /videos/{id}/download) —
+// unlike the age/views filters, this isn't just a UI gate: an
+// unrestricted video-download endpoint is a real bandwidth/abuse cost.
+// The two non-paid outcomes reuse the exact same gate/upgrade modals the
+// rest of the dashboard already shows for other paid features.
+function triggerDownload(videoId) {
+  if (!STATE.loggedIn) { showGate(); return; }
+  if (STATE.plan !== "paid") { showUpgradeModal(); return; }
+  const a = el("a", { href: `/videos/${encodeURIComponent(videoId)}/download`, download: "" });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function downloadButton(videoId) {
+  const btn = el("button", { type: "button", class: "trend-btn", text: "Download" });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    triggerDownload(videoId);
   });
   return btn;
 }
@@ -1198,6 +1222,7 @@ function renderLeaderboard(scores) {
     const actionBadges = [
       whyButton(s.video_id, s.title, s.explanation_status),
       trendButton(s.video_id, s.title, s.channel),
+      downloadButton(s.video_id),
     ];
     body.appendChild(el("tr", {}, [
       el("td", { class: "col-rank num muted", text: String(start + i + 1) }),
