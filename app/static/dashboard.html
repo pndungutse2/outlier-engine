@@ -307,6 +307,22 @@
   .trend-endpoints { display: flex; justify-content: space-between; font-size: 11.5px;
     color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; font-family: var(--mono); }
 
+  /* ---------- roadmap M3/M4: topic trend + cross-niche cards ---------- */
+  .topic-row { display: flex; align-items: center; gap: 14px; padding: 10px 0;
+    border-bottom: 1px solid var(--border); }
+  .topic-row:last-child { border-bottom: none; }
+  .topic-row-main { flex: 0 0 180px; min-width: 0; }
+  .topic-row-term { font-size: 13.5px; font-weight: 600; color: var(--text-primary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topic-row-count { font-size: 11.5px; color: var(--muted); font-family: var(--mono); margin-top: 1px; }
+  .topic-row-chart { flex: 1; min-width: 0; max-width: 220px; }
+  .cross-niche-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 0;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .cross-niche-row:last-child { border-bottom: none; }
+  .cross-niche-term { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+  .cross-niche-count { font-size: 11px; font-weight: 700; color: var(--series-1); font-family: var(--mono); }
+  .cross-niche-niches { font-size: 12px; color: var(--text-secondary); }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -466,6 +482,13 @@
 
     <div class="niche-strip" id="niche-strip"></div>
 
+    <div class="card" id="cross-niche-card" hidden>
+      <h2>Trending across sectors</h2>
+      <p class="note">Topics showing up in more than one niche's breakouts this week — a stronger signal than any
+        single niche's own trending list.</p>
+      <div id="cross-niche-list"></div>
+    </div>
+
     <div class="kpis" id="kpis"></div>
 
     <div class="card hero-card" id="hero"></div>
@@ -485,6 +508,13 @@
       <p class="note">Title traits and topics that show up more often in videos that broke out than in the scored
         corpus as a whole.</p>
       <div id="patterns-story"></div>
+    </div>
+
+    <div class="card" id="topics-card">
+      <h2>Trending topics</h2>
+      <p class="note">Each topic's mention count over recent weeks — pick a niche above to see this. History
+        starts accumulating from when this feature shipped, so older topics will look sparse at first.</p>
+      <div id="topics-list"></div>
     </div>
 
     <div class="stack">
@@ -1112,6 +1142,57 @@ function renderPatternsStory(container, titleData, keywordData, niche) {
   if (lines.children.length) container.appendChild(lines);
 }
 
+// Roadmap M3: one row per trending topic, term + latest mention count +
+// an inline sparkline of its own weekly history (api.py enriches each
+// keyword_trends entry with a `history` array — see topic_trend_histories).
+// Same niche-required guard as renderPatternsStory above, for the same
+// reason: topics only mean something scoped to one niche.
+function renderTopicsList(container, keywordData, niche) {
+  container.innerHTML = "";
+  if (!niche) {
+    container.appendChild(el("div", { class: "pattern-empty",
+      text: "Pick a niche above to see its trending topics over time." }));
+    return;
+  }
+  const topics = (keywordData || []).slice(0, 8);
+  if (!topics.length) {
+    container.appendChild(el("div", { class: "pattern-empty",
+      text: "Not enough data yet to spot trending topics." }));
+    return;
+  }
+  topics.forEach((t) => {
+    const row = el("div", { class: "topic-row" });
+    row.appendChild(el("div", { class: "topic-row-main" }, [
+      el("div", { class: "topic-row-term", text: t.term }),
+      el("div", { class: "topic-row-count", text: `${comma(t.video_count)} video${t.video_count === 1 ? "" : "s"} this week` }),
+    ]));
+    const chartBox = el("div", { class: "topic-row-chart" });
+    const history = (t.history || []).map((h) => h.video_count);
+    chartBox.appendChild(sparkline(history));
+    row.appendChild(chartBox);
+    container.appendChild(row);
+  });
+}
+
+// Roadmap M4: topics trending in 2+ niches this week (cross_niche_topics
+// in patterns.py) — only meaningful from the all-niches view, mirroring
+// why record_weekly_topic_trends only fires per-niche in api.py.
+function renderCrossNicheTopics(card, listContainer, topics) {
+  listContainer.innerHTML = "";
+  if (!topics || !topics.length) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  topics.forEach((t) => {
+    const row = el("div", { class: "cross-niche-row" });
+    row.appendChild(el("span", { class: "cross-niche-term", text: t.term }));
+    row.appendChild(el("span", { class: "cross-niche-count", text: `${t.niche_count} niches` }));
+    row.appendChild(el("span", { class: "cross-niche-niches", text: t.niches.join(", ") }));
+    listContainer.appendChild(row);
+  });
+}
+
 // ---------- sortable tables ----------
 const SORT = { leaderboard: { key: "score", dir: "desc" }, channels: { key: "subscriber_count", dir: "desc" } };
 const SEARCH = { leaderboard: "", channels: "" };
@@ -1408,6 +1489,16 @@ function render(opts = {}) {
     (d.title_patterns || {})[method],
     (d.keyword_trends || {})[method],
     d.niche
+  );
+  renderTopicsList(
+    document.getElementById("topics-list"),
+    (d.keyword_trends || {})[method],
+    d.niche
+  );
+  renderCrossNicheTopics(
+    document.getElementById("cross-niche-card"),
+    document.getElementById("cross-niche-list"),
+    d.cross_niche_topics
   );
 }
 

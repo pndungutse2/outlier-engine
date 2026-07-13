@@ -14,15 +14,17 @@ uses, not "was ever an outlier"):
     dependency-free.
 """
 
+import asyncio
 import re
-from collections import Counter
-from datetime import UTC, datetime, timedelta
+from collections import Counter, defaultdict
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.models import Channel, OutlierScore, Transcript, Video
+from app.models import Channel, OutlierScore, Topic, TopicTrend, Transcript, Video
 
 _NUMBER_RE = re.compile(r"\d")
 _BRACKET_RE = re.compile(r"[\[(]")
@@ -244,3 +246,158 @@ async def niche_score_benchmark(
         )
     )
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+# ---------- topic persistence (roadmap M3/M4) ----------
+# trending_keywords() above is a live, ephemeral read — recomputed from raw
+# transcript text on every 6h cache miss, discarded immediately after. This
+# section turns that same output into a persisted entity (Topic) with its
+# own weekly history (TopicTrend), which is what makes a per-topic trend
+# chart (M3) and cross-niche correlation (M4) possible at all. Deliberately
+# a separate concern from trending_keywords() itself, which stays exactly
+# what it was: the live "what's trending right now" read.
+
+# Serializes per-(niche, method) persistence — same reasoning as
+# app/digest.py's _mood_locks: without this, concurrent requests for an
+# uncached week would each try to write the same week's rows independently.
+_topic_trend_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+def _week_start(today: date | None = None) -> date:
+    """Duplicated from app/digest.py rather than imported — digest.py
+    already imports trending_keywords from this module, so importing the
+    other direction would be circular. Two lines; not worth restructuring
+    either module's imports to share it."""
+    today = today or datetime.now(UTC).date()
+    return today - timedelta(days=today.weekday())  # Monday of this week
+
+
+async def _get_or_create_topic(db: AsyncSession, term: str) -> int:
+    stmt = pg_insert(Topic).values(term=term)
+    stmt = stmt.on_conflict_do_update(index_elements=["term"], set_={"term": stmt.excluded.term})
+    stmt = stmt.returning(Topic.id)
+    return (await db.execute(stmt)).scalar_one()
+
+
+async def record_weekly_topic_trends(
+    db: AsyncSession, niche: str, method: str, keywords: list[dict]
+) -> None:
+    """Persists this week's already-computed trending_keywords() result as
+    TopicTrend rows. Idempotent and cheap on repeat calls within the same
+    week: the existence check below turns every call after the first one
+    that week into a single indexed SELECT, not a rewrite — safe to call on
+    every dashboard cache refresh, the same way app/digest.py's
+    niche_mood() is. Takes the keyword list as a parameter instead of
+    recomputing it, since every real caller (the dashboard's own
+    keyword_trends computation) already has it in hand."""
+    if not keywords:
+        return
+    period_start = _week_start()
+    exists = await db.execute(
+        select(TopicTrend.id)
+        .where(
+            TopicTrend.niche == niche,
+            TopicTrend.method == method,
+            TopicTrend.period_start == period_start,
+        )
+        .limit(1)
+    )
+    if exists.scalar_one_or_none() is not None:
+        return
+
+    async with _topic_trend_locks[(niche, method)]:
+        exists = await db.execute(
+            select(TopicTrend.id)
+            .where(
+                TopicTrend.niche == niche,
+                TopicTrend.method == method,
+                TopicTrend.period_start == period_start,
+            )
+            .limit(1)
+        )
+        if exists.scalar_one_or_none() is not None:
+            return
+        for kw in keywords:
+            topic_id = await _get_or_create_topic(db, kw["term"])
+            db.add(
+                TopicTrend(
+                    topic_id=topic_id,
+                    niche=niche,
+                    method=method,
+                    period_start=period_start,
+                    video_count=kw["video_count"],
+                )
+            )
+        await db.commit()
+
+
+async def topic_trend_histories(
+    db: AsyncSession, niche: str, method: str, terms: list[str], weeks: int = 8
+) -> dict[str, list[dict]]:
+    """Batched trend-history lookup for several topics at once (one query,
+    not one per topic) — built for enriching a keyword_trends list with a
+    sparkline's worth of history each. Returns only what's actually been
+    recorded since M3 shipped; a topic's history will be short (or empty)
+    until enough weekly snapshots accumulate — there's no retroactive
+    backfill of weeks before this feature existed, same limitation as
+    roadmap M2's channel-growth history."""
+    if not terms:
+        return {}
+    cutoff = _week_start() - timedelta(weeks=weeks - 1)
+    stmt = (
+        select(Topic.term, TopicTrend.period_start, TopicTrend.video_count)
+        .join(TopicTrend, TopicTrend.topic_id == Topic.id)
+        .where(
+            Topic.term.in_(terms),
+            TopicTrend.niche == niche,
+            TopicTrend.method == method,
+            TopicTrend.period_start >= cutoff,
+        )
+        .order_by(TopicTrend.period_start)
+    )
+    rows = (await db.execute(stmt)).all()
+    result: dict[str, list[dict]] = defaultdict(list)
+    for term, period_start, video_count in rows:
+        result[term].append({"period_start": period_start.isoformat(), "video_count": video_count})
+    return dict(result)
+
+
+async def cross_niche_topics(
+    db: AsyncSession, method: str = "velocity_v1", min_niches: int = 2, limit: int = 10
+) -> list[dict]:
+    """Topics trending in >= min_niches distinct niches this week — a
+    stronger, more actionable signal than any single niche's own trending
+    list (roadmap M4). A direct query over TopicTrend (M3), grouped by
+    topic across niches within one period_start instead of by niche across
+    weeks — the same persisted data serving a second purpose, not a
+    separate collection pass. Empty until enough niches have had a
+    dashboard/state-page visit this week to trigger M3's persistence for
+    each of them — there's no dedicated background job forcing this."""
+    period_start = _week_start()
+    stmt = (
+        select(
+            Topic.term,
+            func.count(func.distinct(TopicTrend.niche)).label("niche_count"),
+            func.array_agg(func.distinct(TopicTrend.niche)).label("niches"),
+            func.sum(TopicTrend.video_count).label("total_video_count"),
+        )
+        .join(TopicTrend, TopicTrend.topic_id == Topic.id)
+        .where(TopicTrend.method == method, TopicTrend.period_start == period_start)
+        .group_by(Topic.id, Topic.term)
+        .having(func.count(func.distinct(TopicTrend.niche)) >= min_niches)
+        .order_by(
+            func.count(func.distinct(TopicTrend.niche)).desc(),
+            func.sum(TopicTrend.video_count).desc(),
+        )
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    return [
+        {
+            "term": r.term,
+            "niche_count": r.niche_count,
+            "niches": sorted(r.niches),
+            "total_video_count": r.total_video_count,
+        }
+        for r in rows
+    ]

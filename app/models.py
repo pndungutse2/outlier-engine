@@ -103,6 +103,51 @@ class ChannelSnapshot(Base):
     __table_args__ = (Index("ix_channel_snapshots_channel_time", "channel_id", "captured_at"),)
 
 
+class Topic(Base):
+    """Roadmap M3 — a persisted bigram/topic entity, the seed of the
+    Knowledge Graph (roadmap System 3). Global by term text, not
+    niche-scoped itself: the same topic can trend in multiple niches, and
+    keeping one row per term (rather than per niche+term) is what makes
+    cross-niche correlation (roadmap M4, TopicTrend grouped by topic
+    across niches instead of by niche across weeks) a query instead of a
+    join across separate per-niche tables."""
+
+    __tablename__ = "topics"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    term: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class TopicTrend(Base):
+    """One row per (topic, niche, method, week) — video_count from
+    app/patterns.py's trending_keywords(), persisted instead of recomputed
+    and discarded every 6h. A topic's own row history within one niche is
+    a trend chart (M3); the same rows grouped by topic across niches
+    within one period_start is cross-niche correlation (M4)."""
+
+    __tablename__ = "topic_trends"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id"), index=True)
+    niche: Mapped[str] = mapped_column(String(50), index=True)
+    method: Mapped[str] = mapped_column(String(30))
+    period_start: Mapped[date] = mapped_column(Date)  # Monday of the week
+    video_count: Mapped[int] = mapped_column(Integer)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_topic_trends_lookup", "topic_id", "niche", "method", "period_start", unique=True
+        ),
+        Index("ix_topic_trends_niche_period", "niche", "method", "period_start"),
+    )
+
+
 class ChannelBaseline(Base):
     __tablename__ = "channel_baselines"
 

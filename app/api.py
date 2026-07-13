@@ -2,6 +2,7 @@
 self-contained dashboard at GET /dashboard backed by GET /api/dashboard."""
 
 import asyncio
+import html
 import shutil
 import time
 from collections import defaultdict
@@ -66,10 +67,19 @@ from app.models import (
     Explanation,
     OutlierScore,
     StatSnapshot,
+    Topic,
+    TopicTrend,
     Video,
 )
 from app.notify import notify_new_subscriber, send_login_link
-from app.patterns import niche_score_benchmark, title_pattern_stats, trending_keywords
+from app.patterns import (
+    cross_niche_topics,
+    niche_score_benchmark,
+    record_weekly_topic_trends,
+    title_pattern_stats,
+    topic_trend_histories,
+    trending_keywords,
+)
 from app.scoring import OUTLIER_THRESHOLD
 from app.social import (
     render_follow_card,
@@ -451,6 +461,20 @@ async def state_index(db: AsyncSession = Depends(get_db)):
         f'<li><a href="/state/{n}">{_niche_title(n)}</a></li>'
         for n in data["niches"]
     )
+    # Roadmap M4: cross-niche topics — only ever populated for the
+    # all-niches dashboard read this page already does above, so no extra
+    # query here, just reading a field that's already in `data`.
+    cross_niche = data.get("cross_niche_topics") or []
+    cross_niche_html = ""
+    if cross_niche:
+        cross_items = "".join(
+            f"<li><b>{html.escape(t['term'])}</b> — trending in "
+            f"{t['niche_count']} niches ({html.escape(', '.join(t['niches']))})</li>"
+            for t in cross_niche
+        )
+        cross_niche_html = f"""
+<h2>Trending across niches this week</h2>
+<ul>{cross_items}</ul>"""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8" />
 <title>Breakout reports by niche | Outlier Intelligence Engine</title>
@@ -458,10 +482,12 @@ async def state_index(db: AsyncSession = Depends(get_db)):
 <style>
 body {{ font-family: system-ui, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 20px; }}
 li {{ margin-bottom: 8px; font-size: 15px; }} a {{ color: #2a78d6; }}
+h2 {{ font-size: 16px; margin-top: 32px; }}
 </style>
 </head><body>
 <h1>What's breaking out, by niche</h1>
 <ul>{items}</ul>
+{cross_niche_html}
 </body></html>"""
 
 
@@ -606,6 +632,41 @@ async def video_trend(
         ],
         "baseline_history": [
             {"median": round(m, 3), "computed_at": t.isoformat()} for m, t in baseline_rows
+        ],
+    }
+
+
+@router.get("/api/topics/{term}/trend")
+async def topic_trend(
+    term: str, niche: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+):
+    """Roadmap M3: a topic's video-mention-count history within one niche,
+    same shape/role as /api/videos/{id}/trend just keyed by topic+niche
+    instead of by video. The dashboard's own Trending Topics card gets
+    this inline (see _compute_dashboard_data's keyword_trends
+    enrichment) — this standalone endpoint exists for API completeness
+    and for looking up a topic's history outside that one card's
+    already-limited term list."""
+    topic = (await db.execute(select(Topic).where(Topic.term == term))).scalar_one_or_none()
+    if topic is None:
+        raise HTTPException(404, f"no recorded history for topic {term!r}")
+    rows = (
+        await db.execute(
+            select(TopicTrend.period_start, TopicTrend.video_count)
+            .where(
+                TopicTrend.topic_id == topic.id,
+                TopicTrend.niche == niche,
+                TopicTrend.method == method,
+            )
+            .order_by(TopicTrend.period_start)
+        )
+    ).all()
+    return {
+        "term": term,
+        "niche": niche,
+        "method": method,
+        "history": [
+            {"period_start": p.isoformat(), "video_count": c} for p, c in rows
         ],
     }
 
@@ -803,6 +864,28 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         method: await _cached_trending_keywords(db, method, niche) for method in METHOD_TO_METRIC
     }
 
+    # Roadmap M3: persist this week's keyword_trends as TopicTrend rows,
+    # then enrich each entry with its own recent history — only for a
+    # real, single niche. Pooling every niche together (niche is None,
+    # the "all niches" view) can't produce a coherent per-topic story any
+    # more than the patterns-story narrative can (see dashboard.html's
+    # renderPatternsStory, which has the same guard) — persisting pooled
+    # "topics" would poison per-niche trend history with unrelated noise.
+    cross_niche = []
+    if niche is not None:
+        for method, keywords in keyword_trends.items():
+            await record_weekly_topic_trends(db, niche, method, keywords)
+            histories = await topic_trend_histories(
+                db, niche, method, [k["term"] for k in keywords]
+            )
+            for kw in keywords:
+                kw["history"] = histories.get(kw["term"], [])
+    else:
+        # Roadmap M4: cross-niche correlation only makes sense from the
+        # all-niches vantage point — a single niche already knows its own
+        # topics; "this is also trending in Y" is what's new here.
+        cross_niche = await cross_niche_topics(db, method="velocity_v1")
+
     return {
         "generated_at": now.isoformat(),
         "methods": {"velocity_v1": "velocity", "median_ratio_v1": "views"},
@@ -820,4 +903,5 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
         "scores": scores,
         "title_patterns": title_patterns,
         "keyword_trends": keyword_trends,
+        "cross_niche_topics": cross_niche,
     }
