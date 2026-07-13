@@ -83,6 +83,7 @@ from app.patterns import (
     topic_trend_histories,
     trending_keywords,
 )
+from app.recommend import recommendations_for_channel
 from app.scoring import OUTLIER_THRESHOLD
 from app.social import (
     render_follow_card,
@@ -732,6 +733,22 @@ async def channel_growth(channel_id: str, db: AsyncSession = Depends(get_db)):
     if channel is None:
         raise HTTPException(404, f"no channel with id {channel_id!r}")
     return await channel_growth_trajectory(db, channel_id)
+
+
+@router.get("/api/channels/{channel_id}/recommendations")
+async def channel_recommendations(
+    channel_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+):
+    """Roadmap M11/M12 — System 5, Recommendation Engine: content-gap
+    suggestions (what's trending in your niche that you haven't covered)
+    and competitor-move alerts (what similar channels just broke out
+    with) — see app/recommend.py."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+    return await recommendations_for_channel(db, channel_id, method=method)
 
 
 async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:

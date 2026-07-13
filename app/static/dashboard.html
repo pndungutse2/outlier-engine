@@ -334,6 +334,17 @@
   .discovered-ratio { font-size: 11px; font-weight: 700; color: var(--series-1); white-space: nowrap;
     font-family: var(--mono); }
 
+  /* ---------- roadmap M11/M12: recommendation engine ---------- */
+  .rec-subhead { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--series-1); margin: 12px 0 4px; font-family: var(--mono); }
+  .rec-subhead:first-child { margin-top: 0; }
+  .rec-row { padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .rec-row:last-child { border-bottom: none; }
+  .rec-row-title { font-size: 13px; font-weight: 600; }
+  .rec-row-title a { color: inherit; text-decoration: none; }
+  .rec-row-title a:hover { text-decoration: underline; }
+  .rec-row-meta { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -641,6 +652,10 @@
     <div class="trend-section">
       <h3>What works for this channel</h3>
       <div id="insights-patterns"></div>
+    </div>
+    <div class="trend-section">
+      <h3>Recommended next moves</h3>
+      <div id="insights-recommendations"></div>
     </div>
     <button type="button" class="gate-dismiss" id="insights-close">Close</button>
   </div>
@@ -972,6 +987,50 @@ function renderChannelPatterns(container, titleData) {
   }
   if (lines.children.length) container.appendChild(lines);
 }
+
+// Roadmap M11/M12 — System 5, Recommendation Engine: content-gap
+// suggestions (trending in your niche, not yet covered by you — M11)
+// and competitor-move alerts (a similar channel just broke out — M12).
+// Neither needs its own empty-state guard beyond the top-level one: an
+// empty content_gaps/competitor_moves array is a completely normal
+// outcome (nothing trending unclaimed this week, or no similar channel
+// has broken out in the last two weeks), not an error.
+function renderRecommendations(container, data) {
+  container.innerHTML = "";
+  const gaps = data.content_gaps || [];
+  const moves = data.competitor_moves || [];
+  if (!gaps.length && !moves.length) {
+    container.appendChild(el("div", { class: "trend-empty",
+      text: "No recommendations yet — check back as more topics and channels get tracked." }));
+    return;
+  }
+  if (gaps.length) {
+    container.appendChild(el("h4", { class: "rec-subhead", text: "Trending in your niche, not yet covered" }));
+    gaps.forEach((g) => {
+      const row = el("div", { class: "rec-row" });
+      row.appendChild(el("div", { class: "rec-row-title", text: g.term }));
+      const bits = [`${g.niche_video_count} video${g.niche_video_count === 1 ? "" : "s"} this week in your niche`];
+      if (g.trending_across_niches) {
+        const otherCount = g.trending_across_niches.niche_count - 1;
+        bits.push(`also trending in ${otherCount} other niche${otherCount === 1 ? "" : "s"}`);
+      }
+      if (g.pattern_hint) bits.push(`titles that ${g.pattern_hint} tend to work for you`);
+      row.appendChild(el("div", { class: "rec-row-meta", text: bits.join(" · ") }));
+      container.appendChild(row);
+    });
+  }
+  if (moves.length) {
+    container.appendChild(el("h4", { class: "rec-subhead", text: "What similar channels are doing" }));
+    moves.forEach((m) => {
+      const row = el("div", { class: "rec-row" });
+      row.appendChild(el("div", { class: "rec-row-title" }, [
+        el("a", { href: m.url, target: "_blank", rel: "noopener", text: m.title }),
+      ]));
+      row.appendChild(el("div", { class: "rec-row-meta", text: `${m.channel_title} · ${m.score.toFixed(2)}× breakout` }));
+      container.appendChild(row);
+    });
+  }
+}
 async function showInsightsModal(channelId, title) {
   document.getElementById("insights-channel-title").textContent = title;
   const cadenceBox = document.getElementById("insights-cadence");
@@ -979,25 +1038,31 @@ async function showInsightsModal(channelId, title) {
   const growthBox = document.getElementById("insights-growth");
   const similarBox = document.getElementById("insights-similar");
   const patternsBox = document.getElementById("insights-patterns");
+  const recommendationsBox = document.getElementById("insights-recommendations");
   cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; growthBox.innerHTML = "";
-  similarBox.innerHTML = ""; patternsBox.innerHTML = "";
+  similarBox.innerHTML = ""; patternsBox.innerHTML = ""; recommendationsBox.innerHTML = "";
   document.getElementById("insights-modal").hidden = false;
   try {
-    const [cadenceRes, growthRes, similarRes, patternsRes] = await Promise.all([
+    const [cadenceRes, growthRes, similarRes, patternsRes, recommendationsRes] = await Promise.all([
       fetch(`/api/channels/${encodeURIComponent(channelId)}/cadence`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/growth`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/similar`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/patterns?method=${encodeURIComponent(STATE.method)}`),
+      fetch(`/api/channels/${encodeURIComponent(channelId)}/recommendations?method=${encodeURIComponent(STATE.method)}`),
     ]);
-    if (!cadenceRes.ok || !growthRes.ok || !similarRes.ok || !patternsRes.ok) throw new Error("HTTP error");
+    if (!cadenceRes.ok || !growthRes.ok || !similarRes.ok || !patternsRes.ok || !recommendationsRes.ok) {
+      throw new Error("HTTP error");
+    }
     const cadence = await cadenceRes.json();
     const growth = await growthRes.json();
     const similar = await similarRes.json();
     const patterns = await patternsRes.json();
+    const recommendations = await recommendationsRes.json();
     renderCadence(cadenceBox, formatBox, cadence);
     renderGrowth(growthBox, growth);
     renderSimilarChannels(similarBox, similar.similar);
     renderChannelPatterns(patternsBox, patterns);
+    renderRecommendations(recommendationsBox, recommendations);
   } catch {
     cadenceBox.appendChild(el("div", { class: "trend-empty", text: "Couldn't load channel insights — try again in a bit." }));
   }
