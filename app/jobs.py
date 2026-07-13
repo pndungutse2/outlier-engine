@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_auth import require_admin
+from app.alerts import check_and_send_alerts
 from app.analyze import compute_baselines_and_score
 from app.db import get_db
 from app.discovery import discover_all_active_niches, discover_breakout_videos_all_active_niches
@@ -117,3 +118,12 @@ async def run_explain(db: AsyncSession = Depends(get_db)):
         await db.commit()
         await db.refresh(cfg)
     return await backfill_explanations(db, cfg)
+
+
+@router.post("/check-alerts")
+async def run_check_alerts(db: AsyncSession = Depends(get_db)):
+    """Run the outlier-alert check for every active AlertSubscription
+    (roadmap Reporting). Manual equivalent of what the scheduler does
+    automatically when app_settings.alerts_enabled is on — see /settings.
+    No YouTube quota; sends email via SMTP if configured."""
+    return await check_and_send_alerts(db)

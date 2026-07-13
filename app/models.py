@@ -283,11 +283,17 @@ class AppSettings(Base):
     transcription_max_per_run: Mapped[int] = mapped_column(Integer, default=5)
     explanation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     explanation_max_per_run: Mapped[int] = mapped_column(Integer, default=20)
+    # System 7 — Reporting: event-triggered outlier alerts (app/alerts.py),
+    # distinct from the always-on weekly digest. No quota cost (DB query +
+    # SMTP, not a YouTube API call), so unlike discovery/transcription/
+    # explanation this checks every heartbeat tick when on, no interval knob.
+    alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_video_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_transcription_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_explanation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_alerts_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -458,4 +464,34 @@ class SubscriberUnlock(Base):
 
     __table_args__ = (
         Index("ix_subscriber_unlocks_sub_video", "subscriber_id", "video_id", unique=True),
+    )
+
+
+class AlertSubscription(Base):
+    """System 7 — Reporting: a subscriber's standing "notify me when X
+    happens" rule, distinct from the existing weekly digest (which is a
+    fixed-cadence periodic email everyone on a niche gets, see
+    app/subscribers.py). This is event-triggered — email fires the first
+    time a real check (app/alerts.py's check_and_send_alerts) finds a new
+    outlier in `niche` scoring at or above `min_score` since
+    last_checked_at, then last_checked_at advances so the same video
+    never re-fires the same alert twice."""
+
+    __tablename__ = "alert_subscriptions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    niche: Mapped[str] = mapped_column(String(50), index=True)
+    method: Mapped[str] = mapped_column(String(30), default="velocity_v1")
+    min_score: Mapped[float] = mapped_column(Float, default=5.0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index(
+            "ix_alert_subscriptions_lookup", "subscriber_id", "niche", "method", unique=True
+        ),
     )

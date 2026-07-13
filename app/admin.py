@@ -111,6 +111,7 @@ class SettingsIn(BaseModel):
     transcription_max_per_run: int | None = Field(default=None, ge=0, le=50)
     explanation_enabled: bool | None = None
     explanation_max_per_run: int | None = Field(default=None, ge=0, le=100)
+    alerts_enabled: bool | None = None
 
 
 @router.get("/settings")

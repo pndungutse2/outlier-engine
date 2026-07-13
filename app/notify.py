@@ -69,3 +69,23 @@ async def send_login_link(email: str, link: str) -> bool:
         f"Click to sign in (expires in 15 minutes):\n\n{link}\n\n"
         "If you didn't request this, you can ignore this email.",
     )
+
+
+async def send_outlier_alert(email: str, niche: str, matches: list[dict]) -> bool:
+    """Roadmap Reporting — app/alerts.py's check_and_send_alerts: one
+    email per subscription per check pass, listing every new outlier
+    that cleared the subscriber's threshold since the last check
+    (usually one, sometimes a handful — never one email per video)."""
+    lines = [
+        f'- "{m["title"]}" on {m["channel"]} — {m["score"]:.2f}x '
+        f"(youtube.com/watch?v={m['video_id']})"
+        for m in matches
+    ]
+    plural = "s" if len(matches) != 1 else ""
+    return await _send(
+        email,
+        f"{len(matches)} new outlier{plural} in {niche}",
+        f"New breakouts in {niche} since your last alert:\n\n"
+        + "\n".join(lines)
+        + "\n\nManage your alerts from the dashboard.",
+    )

@@ -34,7 +34,9 @@ from sqlalchemy.orm import aliased
 from starlette.background import BackgroundTask
 
 from app.admin_auth import require_admin
+from app.alerts import create_or_update_subscription, delete_subscription, list_subscriptions
 from app.analyze import METHODS
+from app.assistant import answer_question
 from app.auth import (
     SESSION_COOKIE,
     SESSION_TTL,
@@ -254,6 +256,118 @@ async def explain_interest(
 
     result = await explain_video(db, body.video_id, sub.id)
     return {"logged_in": True, "status": result["status"], "explanation": result["text"]}
+
+
+class AssistantAskIn(BaseModel):
+    question: str
+    history: list[dict] | None = None
+
+
+@router.post("/assistant/ask")
+async def assistant_ask(
+    body: AssistantAskIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Roadmap M13 — the general AI Assistant: open-ended tool-calling
+    chat over Trend Engine/Knowledge Graph/Creator Intelligence data (see
+    app/assistant.py). Paid-only from v1 — no free-tier ledger the way
+    explanations have one (SubscriberUnlock is video-keyed; a chat
+    question isn't), and a multi-round tool-calling conversation costs
+    meaningfully more per question than a single explanation."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    if not is_paid(sub):
+        return {"logged_in": True, "status": "paywalled", "answer": None}
+    if not settings.openai_api_key:
+        return {"logged_in": True, "status": "unavailable", "answer": None}
+
+    question = body.question.strip()
+    if not question:
+        return {"logged_in": True, "status": "unavailable", "answer": None}
+
+    result = await answer_question(db, question, body.history)
+    return {
+        "logged_in": True,
+        "status": "ok",
+        "answer": result["answer"],
+        "history": result["history"],
+    }
+
+
+class AlertSubscribeIn(BaseModel):
+    niche: str
+    method: str = "velocity_v1"
+    min_score: float = OUTLIER_THRESHOLD
+
+
+@router.post("/alerts/subscribe")
+async def alerts_subscribe(
+    body: AlertSubscribeIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Roadmap Reporting (System 7): create/update a standing "notify me
+    when {niche} has a new outlier >= {min_score}" alert — free, same
+    framing as the existing weekly digest signup (app/subscribers.py),
+    just event-triggered instead of fixed-cadence. See app/alerts.py."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    niche = body.niche.strip()
+    if not niche:
+        raise HTTPException(400, "niche is required")
+    try:
+        alert = await create_or_update_subscription(db, sub.id, niche, body.method, body.min_score)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {
+        "logged_in": True,
+        "id": alert.id,
+        "niche": alert.niche,
+        "method": alert.method,
+        "min_score": alert.min_score,
+    }
+
+
+@router.get("/alerts/my")
+async def alerts_my(
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    subs = await list_subscriptions(db, sub.id)
+    return {
+        "logged_in": True,
+        "alerts": [
+            {
+                "id": a.id,
+                "niche": a.niche,
+                "method": a.method,
+                "min_score": a.min_score,
+                "active": a.active,
+            }
+            for a in subs
+        ],
+    }
+
+
+@router.delete("/alerts/{alert_id}")
+async def alerts_delete(
+    alert_id: int,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    deleted = await delete_subscription(db, sub.id, alert_id)
+    if not deleted:
+        raise HTTPException(404, "alert not found")
+    return {"logged_in": True, "deleted": alert_id}
 
 
 class CheckoutIn(BaseModel):

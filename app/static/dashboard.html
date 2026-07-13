@@ -345,6 +345,28 @@
   .rec-row-title a:hover { text-decoration: underline; }
   .rec-row-meta { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
 
+  /* ---------- roadmap M13: general AI assistant ---------- */
+  .assistant-messages { display: flex; flex-direction: column; gap: 10px; max-height: 320px;
+    overflow-y: auto; margin: 12px 0; }
+  .assistant-messages:empty { display: none; }
+  .assistant-msg { max-width: 85%; padding: 8px 12px; border-radius: 10px; font-size: 13.5px;
+    line-height: 1.5; white-space: pre-wrap; }
+  .assistant-msg-user { align-self: flex-end; background: var(--series-1); color: var(--on-accent);
+    border-bottom-right-radius: 3px; }
+  .assistant-msg-assistant { align-self: flex-start; background: var(--surface-2);
+    border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+  .assistant-msg-pending { color: var(--muted); font-style: italic; }
+  .assistant-form { display: flex; gap: 8px; }
+  .assistant-form input[type="text"] { flex: 1; }
+
+  /* ---------- roadmap Reporting: standing outlier alerts ---------- */
+  .alert-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .alert-row:last-child { border-bottom: none; }
+  .alert-row-remove { font-size: 11px; color: var(--muted); background: transparent; border: none;
+    cursor: pointer; padding: 2px 6px; }
+  .alert-row-remove:hover { color: var(--critical); }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -523,6 +545,20 @@
 
     <div class="card hero-card" id="hero"></div>
 
+    <div class="card" id="assistant-card">
+      <div class="card-head">
+        <h2>Ask the assistant</h2>
+        <span class="pill" id="assistant-lock-badge">Paid</span>
+      </div>
+      <p class="note">Open-ended questions over everything tracked — "what's trending in fitness this week,"
+        "compare Ali Abdaal and Alex Hormozi," "what should Charlie Codes cover next."</p>
+      <div id="assistant-messages" class="assistant-messages"></div>
+      <form id="assistant-form" class="assistant-form">
+        <input type="text" id="assistant-input" placeholder="Ask a question…" autocomplete="off" />
+        <button type="submit" class="ghost">Ask</button>
+      </form>
+    </div>
+
     <div class="card scanner-card">
       <h2>Breakout scanner</h2>
       <p class="note">Live feed of what's crossing — or approaching — the outlier threshold right now, ranked by
@@ -568,6 +604,19 @@
         <div id="channels-wrap" style="overflow-x:auto"><table id="channels"></table></div>
         <div class="empty" id="channels-empty" hidden></div>
         <div class="table-foot" id="channels-count"></div>
+      </div>
+
+      <div class="card" id="alerts-card">
+        <h2>Get notified the moment it happens</h2>
+        <p class="note">A standing alert, not a weekly digest — email fires the moment a new outlier clears your
+          threshold in a niche. Free, sign-in required.</p>
+        <form class="signup-form" id="alerts-form">
+          <select id="alerts-niche"></select>
+          <input type="number" id="alerts-min-score" min="1" step="0.5" value="5" style="width:80px" />
+          <button type="submit" class="ghost">Notify me</button>
+          <span class="signup-msg" id="alerts-msg"></span>
+        </form>
+        <div id="alerts-list"></div>
       </div>
 
     </div>
@@ -1729,6 +1778,7 @@ function syncFilterLockUI() {
   document.getElementById("views-select").value = STATE.views;
   document.getElementById("age-lock-badge").hidden = isPaid;
   document.getElementById("views-lock-badge").hidden = isPaid;
+  document.getElementById("assistant-lock-badge").hidden = isPaid;
 }
 
 function render(opts = {}) {
@@ -1771,6 +1821,10 @@ function render(opts = {}) {
     const signupSel = document.getElementById("signup-niche");
     signupSel.querySelectorAll("option:not(:first-child)").forEach(o => o.remove());
     d.niches.forEach(n => signupSel.appendChild(el("option", { value: n, text: n })));
+
+    const alertsSel = document.getElementById("alerts-niche");
+    alertsSel.innerHTML = "";
+    d.niches.forEach(n => alertsSel.appendChild(el("option", { value: n, text: n })));
   }
   sel.value = STATE.niche || "";
 
@@ -1928,6 +1982,115 @@ document.getElementById("leaderboard-search").addEventListener("input", (e) => {
 document.getElementById("channels-search").addEventListener("input", (e) => {
   SEARCH.channels = e.target.value;
   renderChannels(STATE.currentChannels, STATE.currentMetric, STATE.currentScoredCount, STATE.currentTopScore);
+});
+
+// ---------- roadmap M13: general AI assistant ----------
+// Stateless on the client too — ASSISTANT_STATE.history just mirrors
+// what app/assistant.py's answer_question() returned last, round-tripped
+// on the next question so follow-ups keep context. Lost on refresh, same
+// as the server: no persistence for a v1 capstone feature with no other
+// consumer of chat history yet.
+const ASSISTANT_STATE = { history: [], busy: false };
+
+function appendAssistantMessage(container, role, text) {
+  const msg = el("div", { class: `assistant-msg assistant-msg-${role}`, text });
+  container.appendChild(msg);
+  container.scrollTop = container.scrollHeight;
+  return msg;
+}
+
+async function submitAssistantQuestion(question) {
+  if (!STATE.loggedIn) { showGate(); return; }
+  if (STATE.plan !== "paid") { showUpgradeModal(); return; }
+  if (ASSISTANT_STATE.busy) return;
+  ASSISTANT_STATE.busy = true;
+
+  const messagesBox = document.getElementById("assistant-messages");
+  appendAssistantMessage(messagesBox, "user", question);
+  const pending = appendAssistantMessage(messagesBox, "assistant", "…");
+  pending.classList.add("assistant-msg-pending");
+
+  try {
+    const r = await fetch("/assistant/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, history: ASSISTANT_STATE.history }),
+    });
+    const data = await r.json();
+    pending.remove();
+    if (!data.logged_in) { showGate(); return; }
+    if (data.status === "paywalled") { showUpgradeModal(); return; }
+    if (data.status === "unavailable" || !data.answer) {
+      appendAssistantMessage(messagesBox, "assistant", "The assistant isn't available right now — try again later.");
+      return;
+    }
+    appendAssistantMessage(messagesBox, "assistant", data.answer);
+    ASSISTANT_STATE.history = data.history || ASSISTANT_STATE.history;
+  } catch {
+    pending.remove();
+    appendAssistantMessage(messagesBox, "assistant", "Something went wrong — try again in a bit.");
+  } finally {
+    ASSISTANT_STATE.busy = false;
+  }
+}
+
+document.getElementById("assistant-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("assistant-input");
+  const question = input.value.trim();
+  if (!question) return;
+  input.value = "";
+  submitAssistantQuestion(question);
+});
+
+// ---------- roadmap Reporting: standing outlier alerts ----------
+function renderAlertsList(alerts) {
+  const box = document.getElementById("alerts-list");
+  box.innerHTML = "";
+  alerts.forEach((a) => {
+    const row = el("div", { class: "alert-row" }, [
+      el("span", { text: `${a.niche} · score ≥ ${a.min_score}` }),
+      el("button", { type: "button", class: "alert-row-remove", text: "Remove" }),
+    ]);
+    row.querySelector("button").addEventListener("click", async () => {
+      try {
+        await fetch(`/alerts/${a.id}`, { method: "DELETE" });
+      } catch { /* best-effort — loadMyAlerts() below reconciles either way */ }
+      loadMyAlerts();
+    });
+    box.appendChild(row);
+  });
+}
+
+async function loadMyAlerts() {
+  try {
+    const r = await fetch("/alerts/my");
+    const data = await r.json();
+    if (data.logged_in) renderAlertsList(data.alerts || []);
+  } catch { /* silent — this is a background refresh, not a user action */ }
+}
+
+document.getElementById("alerts-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!STATE.loggedIn) { showGate(); return; }
+  const msg = document.getElementById("alerts-msg");
+  const niche = document.getElementById("alerts-niche").value;
+  const minScore = Number(document.getElementById("alerts-min-score").value) || 5;
+  msg.className = "signup-msg"; msg.textContent = "Saving…";
+  try {
+    const r = await fetch("/alerts/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ niche, min_score: minScore }),
+    });
+    const data = await r.json();
+    if (!data.logged_in) { showGate(); msg.textContent = ""; return; }
+    if (!r.ok) throw new Error("save failed");
+    msg.className = "signup-msg ok"; msg.textContent = "Saved.";
+    loadMyAlerts();
+  } catch {
+    msg.className = "signup-msg bad"; msg.textContent = "Couldn't save — try again.";
+  }
 });
 
 // ---------- newsletter signup ----------
@@ -2099,6 +2262,7 @@ async function checkAuth() {
     const wasGateOpen = !document.getElementById("gate-overlay").hidden;
     hideGate();
     if (wasGateOpen && gateUpgradeIntent) { gateUpgradeIntent = false; startCheckout(); }
+    loadMyAlerts();
   } else if (nextGateAt === null) {
     scheduleGate(GATE_DELAY_MS);
   }

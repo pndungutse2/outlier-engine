@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
 
+from app.alerts import check_and_send_alerts
 from app.analyze import compute_baselines_and_score
 from app.config import settings
 from app.db import SessionLocal
@@ -105,6 +106,12 @@ async def heartbeat() -> None:
             logger.info("Heartbeat: explanation backfill due")
             await backfill_explanations(db, cfg)
             cfg.last_explanation_at = now
+            await db.commit()
+
+        if cfg.alerts_enabled:
+            logger.info("Heartbeat: alert check due")
+            await check_and_send_alerts(db)
+            cfg.last_alerts_checked_at = now
             await db.commit()
 
 
