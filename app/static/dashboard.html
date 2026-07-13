@@ -631,6 +631,10 @@
       <div id="insights-format"></div>
     </div>
     <div class="trend-section">
+      <h3>Growth trajectory</h3>
+      <div id="insights-growth"></div>
+    </div>
+    <div class="trend-section">
       <h3>Channels like this one</h3>
       <div id="insights-similar"></div>
     </div>
@@ -875,6 +879,37 @@ function renderCadence(cadenceBox, formatBox, data) {
   const priorNote = p.shorts_pct != null ? ` (was ${p.shorts_pct}% Shorts the 30 days before that)` : "";
   formatBox.appendChild(el("p", { class: "insight-lead", text: `${shortsPct}% Shorts, ${100 - shortsPct}% long-form over the last 30 days${priorNote}.` }));
 }
+// Roadmap M9 — ChannelSnapshot history (M2) only started collecting this
+// session, so "not enough data" is the common case for a while yet; the
+// current subscriber count (always available from the live Channel row)
+// is shown regardless, so this section is never just blank.
+const GROWTH_TREND_LABEL = {
+  accelerating: "accelerating",
+  plateauing: "plateauing",
+  steady: "growing at a steady pace",
+  declining: "declining",
+};
+function renderGrowth(container, data) {
+  container.innerHTML = "";
+  const subsLine = data.current_subscribers != null
+    ? `Currently ${comma(data.current_subscribers)} subscribers. `
+    : "";
+  if (data.trend === "not_enough_data" || !data.recent) {
+    container.appendChild(el("p", { class: "insight-lead",
+      text: `${subsLine}Not enough subscriber history yet to see a growth trend — check back in a few days.` }));
+    return;
+  }
+  const pct = (data.recent.rate * 100);
+  const pctStr = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+  let text = `${subsLine}${pctStr} over the last week — ${GROWTH_TREND_LABEL[data.trend]}`;
+  if (data.prior) {
+    const priorPct = (data.prior.rate * 100);
+    text += ` (${priorPct >= 0 ? "+" : ""}${priorPct.toFixed(2)}% the week before).`;
+  } else {
+    text += ".";
+  }
+  container.appendChild(el("p", { class: "insight-lead", text }));
+}
 function renderSimilarChannels(container, similar) {
   container.innerHTML = "";
   if (!similar || !similar.length) {
@@ -941,21 +976,26 @@ async function showInsightsModal(channelId, title) {
   document.getElementById("insights-channel-title").textContent = title;
   const cadenceBox = document.getElementById("insights-cadence");
   const formatBox = document.getElementById("insights-format");
+  const growthBox = document.getElementById("insights-growth");
   const similarBox = document.getElementById("insights-similar");
   const patternsBox = document.getElementById("insights-patterns");
-  cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; similarBox.innerHTML = ""; patternsBox.innerHTML = "";
+  cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; growthBox.innerHTML = "";
+  similarBox.innerHTML = ""; patternsBox.innerHTML = "";
   document.getElementById("insights-modal").hidden = false;
   try {
-    const [cadenceRes, similarRes, patternsRes] = await Promise.all([
+    const [cadenceRes, growthRes, similarRes, patternsRes] = await Promise.all([
       fetch(`/api/channels/${encodeURIComponent(channelId)}/cadence`),
+      fetch(`/api/channels/${encodeURIComponent(channelId)}/growth`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/similar`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/patterns?method=${encodeURIComponent(STATE.method)}`),
     ]);
-    if (!cadenceRes.ok || !similarRes.ok || !patternsRes.ok) throw new Error("HTTP error");
+    if (!cadenceRes.ok || !growthRes.ok || !similarRes.ok || !patternsRes.ok) throw new Error("HTTP error");
     const cadence = await cadenceRes.json();
+    const growth = await growthRes.json();
     const similar = await similarRes.json();
     const patterns = await patternsRes.json();
     renderCadence(cadenceBox, formatBox, cadence);
+    renderGrowth(growthBox, growth);
     renderSimilarChannels(similarBox, similar.similar);
     renderChannelPatterns(patternsBox, patterns);
   } catch {

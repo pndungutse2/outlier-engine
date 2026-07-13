@@ -51,7 +51,7 @@ from app.billing import (
     is_paid,
 )
 from app.config import settings
-from app.creator import channel_cadence
+from app.creator import channel_cadence, channel_growth_trajectory
 from app.db import get_db
 from app.digest import (
     _niche_title,
@@ -718,6 +718,20 @@ async def channel_patterns(
     if channel is None:
         raise HTTPException(404, f"no channel with id {channel_id!r}")
     return await title_pattern_stats(db, method, channel_id=channel_id)
+
+
+@router.get("/api/channels/{channel_id}/growth")
+async def channel_growth(channel_id: str, db: AsyncSession = Depends(get_db)):
+    """Roadmap M9: subscriber growth trajectory for one channel — see
+    app/creator.py's channel_growth_trajectory. No caching, same as
+    cadence/similar: cheap, indexed-by-channel_id query, fired only on
+    modal open."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+    return await channel_growth_trajectory(db, channel_id)
 
 
 async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:

@@ -35,9 +35,12 @@ from app.models import (
     ExplainerInterest,
     Explanation,
     OutlierScore,
+    Topic,
     Transcript,
     Video,
+    VideoTopic,
 )
+from app.patterns import cross_niche_topics, niche_score_benchmark
 from app.transcribe import ERROR_MAX_LEN, ensure_transcript
 
 logger = logging.getLogger("uvicorn.error")
@@ -57,12 +60,50 @@ METHOD_TO_METRIC = {"velocity_v1": "velocity", "median_ratio_v1": "views"}
 
 SYSTEM_PROMPT = (
     "You explain why a specific YouTube video is outperforming its channel's "
-    "usual numbers, for a creator-analytics dashboard. Use ONLY the transcript "
-    "and stats you're given — never invent facts, trends, or outside context. "
-    "If the transcript doesn't reveal an obvious reason, say so plainly instead "
-    "of guessing. Keep it to 2-4 sentences, direct and concrete, no generic "
-    "advice like \"post consistently\" or \"use good thumbnails\"."
+    "usual numbers, for a creator-analytics dashboard. Use ONLY the transcript, "
+    "stats, and trend context you're given — never invent facts, trends, or "
+    "outside context beyond that. The trend context (if present) is a "
+    "server-computed fact, not something to elaborate on speculatively — use "
+    "it only if it's actually relevant to the explanation. If nothing you're "
+    "given reveals an obvious reason, say so plainly instead of guessing. Keep "
+    "it to 2-4 sentences, direct and concrete, no generic advice like "
+    "\"post consistently\" or \"use good thumbnails\"."
 )
+
+
+async def _trend_context(db: AsyncSession, video_id: str, niche: str, method: str | None) -> dict:
+    """Roadmap M10: widens the explainer with Knowledge Graph (M5) and
+    Trend Engine (M3/M4) signals — whether this video's own topics are
+    trending across multiple niches right now, and how its score compares
+    to a typical breakout in this niche. Both are server-computed facts
+    handed to the LLM as pre-summarized values, not raw data — keeps the
+    model grounded in the same "use only what you're given" discipline
+    the transcript/stats context already has, rather than opening the
+    door to it reasoning freely over a topic/niche dataset it can't see
+    in full."""
+    topic_terms_stmt = (
+        select(Topic.term)
+        .join(VideoTopic, VideoTopic.topic_id == Topic.id)
+        .where(VideoTopic.video_id == video_id)
+    )
+    topic_terms = (await db.execute(topic_terms_stmt)).scalars().all()
+
+    cross_niche_hit = None
+    if topic_terms and method is not None:
+        cross = await cross_niche_topics(db, method=method, min_niches=2, limit=50)
+        by_term = {c["term"]: c for c in cross}
+        for term in topic_terms:
+            if term in by_term:
+                cross_niche_hit = by_term[term]
+                break
+
+    benchmark = await niche_score_benchmark(db, method, niche) if method is not None else None
+
+    return {
+        "topic_terms": topic_terms,
+        "cross_niche_hit": cross_niche_hit,
+        "niche_benchmark": benchmark,
+    }
 
 
 async def _build_context(db: AsyncSession, video_id: str, transcript: Transcript) -> dict | None:
@@ -103,6 +144,7 @@ async def _build_context(db: AsyncSession, video_id: str, transcript: Transcript
             ).scalar_one_or_none()
 
     age_days = max((datetime.now(UTC) - video.published_at).days, 0)
+    trend = await _trend_context(db, video_id, channel.niche, score.method if score else None)
 
     return {
         "title": video.title,
@@ -115,6 +157,8 @@ async def _build_context(db: AsyncSession, video_id: str, transcript: Transcript
         "baseline_median": baseline.median_views if baseline else None,
         "baseline_sample_size": baseline.sample_size if baseline else None,
         "transcript": transcript.text[:TRANSCRIPT_CHAR_CAP],
+        "niche_benchmark": trend["niche_benchmark"],
+        "cross_niche_hit": trend["cross_niche_hit"],
     }
 
 
@@ -131,11 +175,31 @@ def _format_user_prompt(context: dict) -> str:
     else:
         stat_line = "No stat comparison is available for this video yet."
 
+    # Roadmap M10: pre-summarized Trend Engine/Knowledge Graph facts, only
+    # included when they actually exist — an empty trend_lines list means
+    # the prompt looks exactly like it did before this milestone.
+    trend_lines = []
+    if context.get("niche_benchmark") is not None and context["score"] is not None:
+        trend_lines.append(
+            f'A typical breakout in this niche scores about {context["niche_benchmark"]:.1f}x '
+            "its channel's baseline."
+        )
+    hit = context.get("cross_niche_hit")
+    if hit is not None:
+        other_niches = [n for n in hit["niches"] if n != context["niche"]]
+        if other_niches:
+            trend_lines.append(
+                f'This video touches on "{hit["term"]}", a topic also trending in '
+                f'{len(other_niches)} other niche(s) this week ({", ".join(other_niches)}).'
+            )
+    trend_block = ("\n".join(trend_lines) + "\n") if trend_lines else ""
+
     fmt_label = "a Short" if context["is_short"] else "long-form"
     return (
         f'Video: "{context["title"]}" on {context["channel"]} ({context["niche"]})\n'
         f'Age: {context["age_days"]} days old, {fmt_label}\n'
-        f"{stat_line}\n\n"
+        f"{stat_line}\n"
+        f"{trend_block}\n"
         f"Transcript:\n{context['transcript']}\n\n"
         "In 2-4 sentences, explain why this video is likely outperforming the "
         "channel's baseline."
