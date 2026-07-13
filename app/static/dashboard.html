@@ -411,7 +411,7 @@
 
     #channels tr {
       display: grid; grid-template-columns: 1fr auto; column-gap: 10px; row-gap: 3px;
-      grid-template-areas: "title title" "meta meta" "baseline topscore";
+      grid-template-areas: "title title" "meta meta" "baseline topscore" "actions actions";
       padding: 12px 4px; border-bottom: 1px solid var(--border);
     }
     #channels .col-subs, #channels .col-mad, #channels .col-sample, #channels .col-scored { display: none; }
@@ -419,6 +419,7 @@
     #channels .col-meta { display: block; grid-area: meta; color: var(--text-secondary); font-size: 12.5px; }
     #channels .col-baseline { grid-area: baseline; text-align: left; align-self: center; }
     #channels .col-topscore { grid-area: topscore; text-align: right; align-self: center; font-weight: 600; }
+    #channels .col-actions { grid-area: actions; margin-top: 4px; }
   }
 </style>
 </head>
@@ -596,6 +597,26 @@
       <div id="trend-baseline-chart"></div>
     </div>
     <button type="button" class="gate-dismiss" id="trend-close">Close</button>
+  </div>
+</div>
+
+<div class="gate-overlay" id="insights-modal" hidden>
+  <div class="gate-modal trend-modal-inner">
+    <h2>Channel insights</h2>
+    <p class="trend-video-title" id="insights-channel-title"></p>
+    <div class="trend-section">
+      <h3>Posting rhythm</h3>
+      <div id="insights-cadence"></div>
+    </div>
+    <div class="trend-section">
+      <h3>Format mix</h3>
+      <div id="insights-format"></div>
+    </div>
+    <div class="trend-section">
+      <h3>Channels like this one</h3>
+      <div id="insights-similar"></div>
+    </div>
+    <button type="button" class="gate-dismiss" id="insights-close">Close</button>
   </div>
 </div>
 
@@ -804,6 +825,80 @@ function trendButton(videoId, title, channel) {
     e.preventDefault();
     e.stopPropagation();
     showTrendModal(videoId, title, channel);
+  });
+  return btn;
+}
+
+// ---------- roadmap M5/M6: channel insights (cadence, format mix, similar) ----------
+const CADENCE_TREND_LABEL = {
+  accelerating: "picking up pace",
+  slowing: "slowing down",
+  steady: "holding steady",
+  not_enough_data: "not enough history yet to say",
+};
+function renderCadence(cadenceBox, formatBox, data) {
+  cadenceBox.innerHTML = ""; formatBox.innerHTML = "";
+  const r = data.recent, p = data.prior;
+  if (!r.video_count) {
+    cadenceBox.appendChild(el("div", { class: "trend-empty", text: "No uploads in the last 30 days — not enough to compute a posting rhythm." }));
+    formatBox.appendChild(el("div", { class: "trend-empty", text: "No recent uploads to measure a format mix from." }));
+    return;
+  }
+  const cadenceText = r.avg_days_between != null
+    ? `Uploading about every ${r.avg_days_between.toFixed(1)} days over the last 30 days — ${CADENCE_TREND_LABEL[data.trend]}.`
+    : `Only ${r.video_count} upload${r.video_count === 1 ? "" : "s"} in the last 30 days — not enough to compute a cadence yet.`;
+  cadenceBox.appendChild(el("p", { class: "insight-lead", text: cadenceText }));
+
+  const shortsPct = r.shorts_pct ?? 0;
+  const priorNote = p.shorts_pct != null ? ` (was ${p.shorts_pct}% Shorts the 30 days before that)` : "";
+  formatBox.appendChild(el("p", { class: "insight-lead", text: `${shortsPct}% Shorts, ${100 - shortsPct}% long-form over the last 30 days${priorNote}.` }));
+}
+function renderSimilarChannels(container, similar) {
+  container.innerHTML = "";
+  if (!similar || !similar.length) {
+    container.appendChild(el("div", { class: "trend-empty", text: "Not enough tracked channels yet to find similar ones." }));
+    return;
+  }
+  similar.forEach((s) => {
+    const row = el("div", { class: "cross-niche-row" });
+    row.appendChild(el("span", { class: "cross-niche-term", text: s.title }));
+    if (s.same_niche) row.appendChild(el("span", { class: "pill good", text: "same niche" }));
+    if (s.shared_topic_count) {
+      row.appendChild(el("span", { class: "cross-niche-niches", text: `shares: ${s.shared_topics.slice(0, 3).join(", ")}` }));
+    }
+    container.appendChild(row);
+  });
+}
+async function showInsightsModal(channelId, title) {
+  document.getElementById("insights-channel-title").textContent = title;
+  const cadenceBox = document.getElementById("insights-cadence");
+  const formatBox = document.getElementById("insights-format");
+  const similarBox = document.getElementById("insights-similar");
+  cadenceBox.innerHTML = ""; formatBox.innerHTML = ""; similarBox.innerHTML = "";
+  document.getElementById("insights-modal").hidden = false;
+  try {
+    const [cadenceRes, similarRes] = await Promise.all([
+      fetch(`/api/channels/${encodeURIComponent(channelId)}/cadence`),
+      fetch(`/api/channels/${encodeURIComponent(channelId)}/similar`),
+    ]);
+    if (!cadenceRes.ok || !similarRes.ok) throw new Error("HTTP error");
+    const cadence = await cadenceRes.json();
+    const similar = await similarRes.json();
+    renderCadence(cadenceBox, formatBox, cadence);
+    renderSimilarChannels(similarBox, similar.similar);
+  } catch {
+    cadenceBox.appendChild(el("div", { class: "trend-empty", text: "Couldn't load channel insights — try again in a bit." }));
+  }
+}
+function hideInsightsModal() {
+  document.getElementById("insights-modal").hidden = true;
+}
+function insightsButton(channelId, title) {
+  const btn = el("button", { type: "button", class: "trend-btn", text: "Insights" });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showInsightsModal(channelId, title);
   });
   return btn;
 }
@@ -1364,6 +1459,7 @@ function renderChannels(channels, metric, scoredCount, topScore) {
     sortableTh("Sample", "sample_size", "num", SORT.channels, resort),
     sortableTh("Scored", "scored", "num", SORT.channels, resort),
     sortableTh("Top score", "top_score", "num", SORT.channels, resort),
+    el("th", { text: "" }),
   ])));
   const body = el("tbody");
   const { shown, start, totalPages } = paginate("channels", rows);
@@ -1376,6 +1472,7 @@ function renderChannels(channels, metric, scoredCount, topScore) {
       el("td", { class: "col-sample num", text: b ? b.sample_size : "—" }),
       el("td", { class: "col-scored num", text: scored }),
       el("td", { class: "col-topscore num", text: top ? top.toFixed(2) + "×" : "—" }),
+      el("td", { class: "col-actions" }, [insightsButton(c.id, c.title)]),
       // mobile-only combined line — desktop keeps the separate sortable columns above
       el("td", { class: "col-meta", text: `${fmt(c.subscriber_count)} subs · sample ${b ? b.sample_size : "—"} · scored ${scored}` }),
     ]));
@@ -1825,6 +1922,7 @@ document.getElementById("gate-dismiss").addEventListener("click", () => {
 document.getElementById("explain-close").addEventListener("click", hideExplainModal);
 document.getElementById("explain-upgrade").addEventListener("click", startCheckout);
 document.getElementById("trend-close").addEventListener("click", hideTrendModal);
+document.getElementById("insights-close").addEventListener("click", hideInsightsModal);
 
 document.getElementById("upgrade-modal-close").addEventListener("click", hideUpgradeModal);
 document.getElementById("upgrade-modal-cta").addEventListener("click", () => {

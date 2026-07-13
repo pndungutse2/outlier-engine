@@ -51,6 +51,7 @@ from app.billing import (
     is_paid,
 )
 from app.config import settings
+from app.creator import channel_cadence
 from app.db import get_db
 from app.digest import (
     _niche_title,
@@ -76,6 +77,7 @@ from app.patterns import (
     cross_niche_topics,
     niche_score_benchmark,
     record_weekly_topic_trends,
+    similar_channels,
     title_pattern_stats,
     topic_trend_histories,
     trending_keywords,
@@ -669,6 +671,37 @@ async def topic_trend(
             {"period_start": p.isoformat(), "video_count": c} for p, c in rows
         ],
     }
+
+
+@router.get("/api/channels/{channel_id}/similar")
+async def channel_similar(
+    channel_id: str, limit: int = 5, db: AsyncSession = Depends(get_db)
+):
+    """Roadmap M5: crude Knowledge Graph output — "channels like this
+    one," built from shared niche plus real topic overlap (see
+    app/patterns.py's similar_channels). Improves as Video->Topic edges
+    accumulate; a brand-new topic history means this degrades to
+    same-niche-only, not an error."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+    similar = await similar_channels(db, channel_id, limit=limit)
+    return {"channel_id": channel_id, "channel_title": channel.title, "similar": similar}
+
+
+@router.get("/api/channels/{channel_id}/cadence")
+async def channel_cadence_endpoint(channel_id: str, db: AsyncSession = Depends(get_db)):
+    """Roadmap M6: posting cadence + format mix for one channel — see
+    app/creator.py's channel_cadence. No caching: cheap, indexed-by-
+    channel_id query over Video, fired only on modal open."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+    return await channel_cadence(db, channel_id)
 
 
 async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:

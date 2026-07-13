@@ -16,7 +16,7 @@ uses, not "was ever an outlier"):
 
 import asyncio
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.models import Channel, OutlierScore, Topic, TopicTrend, Transcript, Video
+from app.models import Channel, OutlierScore, Topic, TopicTrend, Transcript, Video, VideoTopic
 
 _NUMBER_RE = re.compile(r"\d")
 _BRACKET_RE = re.compile(r"[\[(]")
@@ -146,6 +146,62 @@ years month months old clears throat
 """.split())
 
 
+async def _topic_video_matches(
+    db: AsyncSession, method: str, niche: str | None, days: int, days_end: int
+) -> dict[str, set[str]]:
+    """The scan behind trending_keywords(), returning the raw term -> set
+    of video ids that actually mentioned it rather than just aggregate
+    counts. Split out so trending_keywords()'s counts and
+    record_weekly_topic_trends()'s Video->Topic edges (roadmap M5) are
+    always built from the exact same pass — a video can never get an edge
+    to a topic count it didn't actually contribute to."""
+    now = datetime.now(UTC)
+    window_start = now - timedelta(days=days)
+    window_end = now - timedelta(days=days_end)
+    latest = (
+        select(OutlierScore)
+        .distinct(OutlierScore.video_id)
+        .where(OutlierScore.method == method, OutlierScore.is_outlier.is_(True))
+        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+        .subquery()
+    )
+    score = aliased(OutlierScore, latest)
+    stmt = (
+        select(Transcript.video_id, Transcript.text)
+        .join(score, score.video_id == Transcript.video_id)
+        .join(Video, Video.id == Transcript.video_id)
+        .join(Channel, Channel.id == Video.channel_id)
+        .where(
+            Transcript.status == "ok",
+            score.scored_at >= window_start,
+            score.scored_at < window_end,
+        )
+    )
+    if niche is not None:
+        stmt = stmt.where(Channel.niche == niche)
+    rows = (await db.execute(stmt)).all()
+
+    term_videos: dict[str, set[str]] = defaultdict(set)
+    for video_id, text in rows:
+        if not text:
+            continue
+        # Pair within each sentence from the *unfiltered* token stream, not
+        # across sentence boundaries and not from an already stopword-
+        # stripped list — either shortcut bridges words that were never
+        # actually adjacent ("funds are honestly" -> "funds honestly"; "...
+        # index funds. Index funds are..." -> "funds index" across the
+        # period), producing phrases nobody actually said.
+        bigrams = set()
+        for sentence in _SENTENCE_SPLIT_RE.split(text.lower()):
+            tokens = _WORD_RE.findall(sentence)
+            for a, b in zip(tokens, tokens[1:], strict=False):
+                if len(a) > 2 and len(b) > 2 and a not in STOPWORDS and b not in STOPWORDS:
+                    bigrams.add(f"{a} {b}")
+        for bigram in bigrams:
+            term_videos[bigram].add(video_id)
+    return term_videos
+
+
 async def trending_keywords(
     db: AsyncSession,
     method: str,
@@ -161,63 +217,22 @@ async def trending_keywords(
     phrase only two videos happen to share doesn't get promoted just for
     outranking an even thinner field. Bigrams, not single words — "code"
     alone could mean anything; "clean code" or "coding interview" actually
-    says something. Built from the filtered token stream in original
-    order, so only adjacent (non-stopword, non-stopword) pairs form a
-    phrase.
+    says something.
 
     days/days_end bound the window as [now - days, now - days_end) — the
     defaults (7, 0) give "the trailing week"; (14, 7) gives "the week
     before that," letting a caller compare two periods (see
     app/digest.py's niche_mood, which needs this-week-vs-last-week)
     without a different query shape."""
-    now = datetime.now(UTC)
-    window_start = now - timedelta(days=days)
-    window_end = now - timedelta(days=days_end)
-    latest = (
-        select(OutlierScore)
-        .distinct(OutlierScore.video_id)
-        .where(OutlierScore.method == method, OutlierScore.is_outlier.is_(True))
-        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
-        .subquery()
-    )
-    score = aliased(OutlierScore, latest)
-    stmt = (
-        select(Transcript.text)
-        .join(score, score.video_id == Transcript.video_id)
-        .join(Video, Video.id == Transcript.video_id)
-        .join(Channel, Channel.id == Video.channel_id)
-        .where(
-            Transcript.status == "ok",
-            score.scored_at >= window_start,
-            score.scored_at < window_end,
-        )
-    )
-    if niche is not None:
-        stmt = stmt.where(Channel.niche == niche)
-    texts = (await db.execute(stmt)).scalars().all()
-
-    video_counts: Counter[str] = Counter()
-    for text in texts:
-        if not text:
-            continue
-        # Pair within each sentence from the *unfiltered* token stream, not
-        # across sentence boundaries and not from an already stopword-
-        # stripped list — either shortcut bridges words that were never
-        # actually adjacent ("funds are honestly" -> "funds honestly"; "...
-        # index funds. Index funds are..." -> "funds index" across the
-        # period), producing phrases nobody actually said.
-        bigrams = set()
-        for sentence in _SENTENCE_SPLIT_RE.split(text.lower()):
-            tokens = _WORD_RE.findall(sentence)
-            for a, b in zip(tokens, tokens[1:], strict=False):
-                if len(a) > 2 and len(b) > 2 and a not in STOPWORDS and b not in STOPWORDS:
-                    bigrams.add(f"{a} {b}")
-        video_counts.update(bigrams)
-
+    term_videos = await _topic_video_matches(db, method, niche, days, days_end)
+    # sorted() on dict items, stable, ties in original scan order — matches
+    # Counter.most_common()'s own behavior exactly (this used to run on a
+    # Counter directly; now the counts come from set sizes instead).
+    ranked = sorted(term_videos.items(), key=lambda kv: len(kv[1]), reverse=True)
     return [
-        {"term": term, "video_count": count}
-        for term, count in video_counts.most_common()
-        if count >= MIN_KEYWORD_VIDEO_COUNT
+        {"term": term, "video_count": len(videos)}
+        for term, videos in ranked
+        if len(videos) >= MIN_KEYWORD_VIDEO_COUNT
     ][:limit]
 
 
@@ -283,13 +298,17 @@ async def record_weekly_topic_trends(
     db: AsyncSession, niche: str, method: str, keywords: list[dict]
 ) -> None:
     """Persists this week's already-computed trending_keywords() result as
-    TopicTrend rows. Idempotent and cheap on repeat calls within the same
-    week: the existence check below turns every call after the first one
-    that week into a single indexed SELECT, not a rewrite — safe to call on
-    every dashboard cache refresh, the same way app/digest.py's
-    niche_mood() is. Takes the keyword list as a parameter instead of
-    recomputing it, since every real caller (the dashboard's own
-    keyword_trends computation) already has it in hand."""
+    TopicTrend rows, and — roadmap M5 — the Video->Topic edges (which
+    specific videos earned each term) alongside it. Idempotent and cheap
+    on repeat calls within the same week: the existence check below turns
+    every call after the first one that week into a single indexed
+    SELECT, not a rewrite — safe to call on every dashboard cache
+    refresh, the same way app/digest.py's niche_mood() is. Takes the
+    keyword list as a parameter instead of recomputing it, since every
+    real caller (the dashboard's own keyword_trends computation) already
+    has it in hand — the video-level matches behind M5's edges are the
+    one thing not already in hand, so those get a dedicated (rare —
+    gated by the same once-per-week check) rescan below."""
     if not keywords:
         return
     period_start = _week_start()
@@ -317,6 +336,7 @@ async def record_weekly_topic_trends(
         )
         if exists.scalar_one_or_none() is not None:
             return
+        term_videos = await _topic_video_matches(db, method, niche, days=7, days_end=0)
         for kw in keywords:
             topic_id = await _get_or_create_topic(db, kw["term"])
             db.add(
@@ -328,6 +348,12 @@ async def record_weekly_topic_trends(
                     video_count=kw["video_count"],
                 )
             )
+            for video_id in term_videos.get(kw["term"], ()):
+                edge_stmt = pg_insert(VideoTopic).values(video_id=video_id, topic_id=topic_id)
+                edge_stmt = edge_stmt.on_conflict_do_nothing(
+                    index_elements=[VideoTopic.video_id, VideoTopic.topic_id]
+                )
+                await db.execute(edge_stmt)
         await db.commit()
 
 
@@ -401,3 +427,67 @@ async def cross_niche_topics(
         }
         for r in rows
     ]
+
+
+async def similar_channels(db: AsyncSession, channel_id: str, limit: int = 5) -> list[dict]:
+    """Roadmap M5 — crude Knowledge Graph channel similarity: shared niche
+    plus real topic overlap via the Video->Topic edges above, not a
+    learned embedding. Deliberately simple — a couple of indexed
+    junction-table queries answer "channels like this one" fine at this
+    scale; reaching for a vector DB or a graph database here would be
+    solving a scale problem this product doesn't have yet (see the
+    roadmap's System 3 note). Ranked same-niche first, then by shared
+    topic count — a same-niche channel with zero measured topic overlap
+    still outranks a different-niche channel with some, since niche is
+    the stronger prior when topic history is this new."""
+    source = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if source is None:
+        return []
+
+    topic_ids_stmt = (
+        select(VideoTopic.topic_id)
+        .join(Video, Video.id == VideoTopic.video_id)
+        .where(Video.channel_id == channel_id)
+        .distinct()
+    )
+    topic_ids = (await db.execute(topic_ids_stmt)).scalars().all()
+
+    shared_topics_by_channel: dict[str, list[str]] = defaultdict(list)
+    if topic_ids:
+        rows = (
+            await db.execute(
+                select(Video.channel_id, Topic.term)
+                .join(VideoTopic, VideoTopic.video_id == Video.id)
+                .join(Topic, Topic.id == VideoTopic.topic_id)
+                .where(VideoTopic.topic_id.in_(topic_ids), Video.channel_id != channel_id)
+                .distinct()
+            )
+        ).all()
+        for cid, term in rows:
+            shared_topics_by_channel[cid].append(term)
+
+    niche_stmt = select(Channel.id).where(Channel.niche == source.niche, Channel.id != channel_id)
+    niche_channel_ids = (await db.execute(niche_stmt)).scalars().all()
+
+    candidate_ids = set(shared_topics_by_channel) | set(niche_channel_ids)
+    if not candidate_ids:
+        return []
+
+    channel_stmt = select(Channel).where(Channel.id.in_(candidate_ids))
+    channel_rows = (await db.execute(channel_stmt)).scalars().all()
+
+    results = [
+        {
+            "id": c.id,
+            "title": c.title,
+            "niche": c.niche,
+            "same_niche": c.niche == source.niche,
+            "shared_topics": sorted(set(shared_topics_by_channel.get(c.id, []))),
+            "shared_topic_count": len(set(shared_topics_by_channel.get(c.id, []))),
+        }
+        for c in channel_rows
+    ]
+    results.sort(key=lambda r: (r["same_niche"], r["shared_topic_count"]), reverse=True)
+    return results[:limit]

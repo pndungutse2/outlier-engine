@@ -148,6 +148,29 @@ class TopicTrend(Base):
     )
 
 
+class VideoTopic(Base):
+    """Roadmap M5 — which videos actually discuss which topics: the first
+    real Video->Topic edge in the Knowledge Graph (roadmap System 3).
+    Populated from the same weekly trending_keywords() scan that persists
+    TopicTrend rows (app/patterns.py's record_weekly_topic_trends), so a
+    video only earns an edge to a topic it was actually one of the
+    counted mentions for — this can never drift from what the trend
+    counts themselves claim. Unique on (video_id, topic_id): a video
+    either discusses a topic or it doesn't, no per-niche/method
+    duplication needed here the way TopicTrend has."""
+
+    __tablename__ = "video_topics"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), index=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (Index("ix_video_topics_lookup", "video_id", "topic_id", unique=True),)
+
+
 class ChannelBaseline(Base):
     __tablename__ = "channel_baselines"
 
