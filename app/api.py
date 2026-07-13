@@ -789,15 +789,31 @@ async def topic_trend(
     }
 
 
+def _require_paid_subscriber(sub) -> None:
+    """Shared gate for the Channel Insights modal's five endpoints
+    (similar/cadence/patterns/growth/recommendations) — paid-only, same
+    enforcement shape as /videos/{id}/download: real backend checks, not
+    just a hidden UI button, since each of these is real per-request
+    compute (several DB queries), not a static asset."""
+    if sub is None:
+        raise HTTPException(401, "sign in first")
+    if not is_paid(sub):
+        raise HTTPException(402, "upgrade required")
+
+
 @router.get("/api/channels/{channel_id}/similar")
 async def channel_similar(
-    channel_id: str, limit: int = 5, db: AsyncSession = Depends(get_db)
+    channel_id: str,
+    limit: int = 5,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
 ):
     """Roadmap M5: crude Knowledge Graph output — "channels like this
     one," built from shared niche plus real topic overlap (see
     app/patterns.py's similar_channels). Improves as Video->Topic edges
     accumulate; a brand-new topic history means this degrades to
     same-niche-only, not an error."""
+    _require_paid_subscriber(await get_current_subscriber(db, session))
     channel = (
         await db.execute(select(Channel).where(Channel.id == channel_id))
     ).scalar_one_or_none()
@@ -808,10 +824,15 @@ async def channel_similar(
 
 
 @router.get("/api/channels/{channel_id}/cadence")
-async def channel_cadence_endpoint(channel_id: str, db: AsyncSession = Depends(get_db)):
+async def channel_cadence_endpoint(
+    channel_id: str,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
     """Roadmap M6: posting cadence + format mix for one channel — see
     app/creator.py's channel_cadence. No caching: cheap, indexed-by-
     channel_id query over Video, fired only on modal open."""
+    _require_paid_subscriber(await get_current_subscriber(db, session))
     channel = (
         await db.execute(select(Channel).where(Channel.id == channel_id))
     ).scalar_one_or_none()
@@ -822,11 +843,15 @@ async def channel_cadence_endpoint(channel_id: str, db: AsyncSession = Depends(g
 
 @router.get("/api/channels/{channel_id}/patterns")
 async def channel_patterns(
-    channel_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+    channel_id: str,
+    method: str = "velocity_v1",
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
 ):
     """Roadmap M7: this channel's own title-pattern breakdown — same
     comparison app/patterns.py's title_pattern_stats already does
     niche-wide, just scoped to one channel's own scored videos instead."""
+    _require_paid_subscriber(await get_current_subscriber(db, session))
     channel = (
         await db.execute(select(Channel).where(Channel.id == channel_id))
     ).scalar_one_or_none()
@@ -836,11 +861,16 @@ async def channel_patterns(
 
 
 @router.get("/api/channels/{channel_id}/growth")
-async def channel_growth(channel_id: str, db: AsyncSession = Depends(get_db)):
+async def channel_growth(
+    channel_id: str,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
     """Roadmap M9: subscriber growth trajectory for one channel — see
     app/creator.py's channel_growth_trajectory. No caching, same as
     cadence/similar: cheap, indexed-by-channel_id query, fired only on
     modal open."""
+    _require_paid_subscriber(await get_current_subscriber(db, session))
     channel = (
         await db.execute(select(Channel).where(Channel.id == channel_id))
     ).scalar_one_or_none()
@@ -851,12 +881,16 @@ async def channel_growth(channel_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/api/channels/{channel_id}/recommendations")
 async def channel_recommendations(
-    channel_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+    channel_id: str,
+    method: str = "velocity_v1",
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
 ):
     """Roadmap M11/M12 — System 5, Recommendation Engine: content-gap
     suggestions (what's trending in your niche that you haven't covered)
     and competitor-move alerts (what similar channels just broke out
     with) — see app/recommend.py."""
+    _require_paid_subscriber(await get_current_subscriber(db, session))
     channel = (
         await db.execute(select(Channel).where(Channel.id == channel_id))
     ).scalar_one_or_none()

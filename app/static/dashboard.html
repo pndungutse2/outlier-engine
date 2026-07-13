@@ -1099,9 +1099,13 @@ async function showInsightsModal(channelId, title) {
       fetch(`/api/channels/${encodeURIComponent(channelId)}/patterns?method=${encodeURIComponent(STATE.method)}`),
       fetch(`/api/channels/${encodeURIComponent(channelId)}/recommendations?method=${encodeURIComponent(STATE.method)}`),
     ]);
-    if (!cadenceRes.ok || !growthRes.ok || !similarRes.ok || !patternsRes.ok || !recommendationsRes.ok) {
-      throw new Error("HTTP error");
-    }
+    const responses = [cadenceRes, growthRes, similarRes, patternsRes, recommendationsRes];
+    // A session can expire or a plan can lapse between the click-time gate
+    // check above and these requests landing — reroute to the right modal
+    // instead of a generic "couldn't load" message in that edge case.
+    if (responses.some(r => r.status === 401)) { hideInsightsModal(); showGate(); return; }
+    if (responses.some(r => r.status === 402)) { hideInsightsModal(); showUpgradeModal(); return; }
+    if (responses.some(r => !r.ok)) throw new Error("HTTP error");
     const cadence = await cadenceRes.json();
     const growth = await growthRes.json();
     const similar = await similarRes.json();
@@ -1119,11 +1123,18 @@ async function showInsightsModal(channelId, title) {
 function hideInsightsModal() {
   document.getElementById("insights-modal").hidden = true;
 }
+// Paid-only, backend-enforced (app/api.py's five /api/channels/{id}/*
+// endpoints behind the modal each check is_paid server-side) — gated the
+// same way triggerDownload() gates video download: checked before the
+// modal even opens, so a free/anonymous click never fires five requests
+// that are just going to 401/402.
 function insightsButton(channelId, title) {
   const btn = el("button", { type: "button", class: "trend-btn", text: "Insights" });
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!STATE.loggedIn) { showGate(); return; }
+    if (STATE.plan !== "paid") { showUpgradeModal(); return; }
     showInsightsModal(channelId, title);
   });
   return btn;
