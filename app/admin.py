@@ -139,7 +139,8 @@ class NicheIn(BaseModel):
 @router.get("/niches")
 async def list_niches(db: AsyncSession = Depends(get_db)):
     niches = (await db.execute(select(Niche))).scalars().all()
-    counts = dict((await db.execute(select(Channel.niche, func.count()).group_by(Channel.niche))).all())
+    count_stmt = select(Channel.niche, func.count()).group_by(Channel.niche)
+    counts = dict((await db.execute(count_stmt)).all())
     return [_niche_dict(n, counts.get(n.slug, 0)) for n in niches]
 
 
@@ -342,7 +343,8 @@ async def export_subscribers_csv(db: AsyncSession = Depends(get_db)):
     w = csv.writer(buf)
     w.writerow(["email", "name", "niche", "source", "subscribed_at"])
     for s in subs:
-        w.writerow([s.email, s.name or "", s.niche or "all", s.source, s.subscribed_at.isoformat() if s.subscribed_at else ""])
+        subscribed_at = s.subscribed_at.isoformat() if s.subscribed_at else ""
+        w.writerow([s.email, s.name or "", s.niche or "all", s.source, subscribed_at])
     buf.seek(0)
     return StreamingResponse(
         buf, media_type="text/csv",

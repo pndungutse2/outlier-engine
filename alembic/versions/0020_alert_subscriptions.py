@@ -27,7 +27,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("last_checked_at", sa.DateTime(timezone=True)),
     )
-    op.create_index("ix_alert_subscriptions_subscriber_id", "alert_subscriptions", ["subscriber_id"])
+    op.create_index(
+        "ix_alert_subscriptions_subscriber_id", "alert_subscriptions", ["subscriber_id"]
+    )
     op.create_index("ix_alert_subscriptions_niche", "alert_subscriptions", ["niche"])
     op.create_index(
         "ix_alert_subscriptions_lookup",

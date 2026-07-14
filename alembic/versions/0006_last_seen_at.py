@@ -16,7 +16,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("subscribers", sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(
+        "subscribers", sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True)
+    )
 
 
 def downgrade() -> None:

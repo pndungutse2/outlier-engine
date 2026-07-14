@@ -36,7 +36,8 @@ async def discover_channels(
         candidate_ids.update(await yt.search_channels(kw))
     candidate_ids -= existing_ids
 
-    min_subs = niche.min_subscribers if niche.min_subscribers is not None else cfg.discovery_min_subscribers
+    default_min_subs = cfg.discovery_min_subscribers
+    min_subs = niche.min_subscribers if niche.min_subscribers is not None else default_min_subs
     min_vids = niche.min_videos if niche.min_videos is not None else cfg.discovery_min_videos
 
     added = []
@@ -47,11 +48,14 @@ async def discover_channels(
             if len(added) >= cfg.discovery_max_new_per_niche:
                 break
             stats = item.get("statistics", {})
-            if int(stats.get("subscriberCount", 0)) < min_subs or int(stats.get("videoCount", 0)) < min_vids:
+            subs_ok = int(stats.get("subscriberCount", 0)) >= min_subs
+            vids_ok = int(stats.get("videoCount", 0)) >= min_vids
+            if not subs_ok or not vids_ok:
                 rejected += 1
                 continue
             values = channel_values(item, niche.slug)
-            stmt = pg_insert(Channel).values(**values).on_conflict_do_nothing(index_elements=[Channel.id])
+            stmt = pg_insert(Channel).values(**values)
+            stmt = stmt.on_conflict_do_nothing(index_elements=[Channel.id])
             await db.execute(stmt)
             added.append(values["title"])
 
