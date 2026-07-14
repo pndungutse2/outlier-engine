@@ -28,6 +28,17 @@ def slide_narration_text(slide: dict, items: list[dict], items_by_niche: dict) -
     item = items_by_niche[slide["niche"]]
     score = item["score"]
     mult = f"{score:.0f}" if score >= 10 else f"{score:.1f}"
+    # The single highest-scoring item (items[0], since items is score-sorted
+    # and carousel_slides() preserves that order) gets the Short's animated
+    # growth-chart treatment (app/shorts.py, app/social.py's
+    # growth_chart_frames) instead of a static card — the line describes
+    # what's visibly climbing on screen, not the flat "running at" framing
+    # every other slide still uses.
+    if items and item["video_id"] == items[0]["video_id"]:
+        return (
+            f"{_niche_title(slide['niche'])}: \"{item['title']}\" on {item['channel']} "
+            f"is already {mult} times its normal pace — and it's still climbing."
+        )
     return (
         f"{_niche_title(slide['niche'])}: \"{item['title']}\" on {item['channel']}, "
         f"running at {mult} times its normal pace."

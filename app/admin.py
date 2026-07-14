@@ -439,7 +439,7 @@ async def social_caption_short_preview(db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "no current outliers to render")
     slides = carousel_slides(items)
     try:
-        video_bytes = await render_short_video(slides, items)
+        video_bytes = await render_short_video(db, slides, items)
     except ShortsAssemblyError as e:
         raise HTTPException(500, f"video assembly failed: {e}") from None
     return Response(
