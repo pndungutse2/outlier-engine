@@ -17,6 +17,7 @@ from app.api import router as api_router
 from app.config import settings
 from app.db import engine, wait_for_db
 from app.jobs import router as jobs_router
+from app.ratelimit import RateLimitMiddleware
 from app.scheduler import HEARTBEAT_MINUTES, create_scheduler
 
 logger = logging.getLogger("uvicorn.error")
@@ -60,6 +61,11 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+# Added last so it's the outermost layer (Starlette runs middleware in
+# reverse-add order) — abusive requests get rejected before CORS or
+# routing does any work. See app/ratelimit.py for the per-path tiers.
+app.add_middleware(RateLimitMiddleware)
 
 app.include_router(jobs_router)
 app.include_router(admin_router)

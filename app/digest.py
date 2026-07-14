@@ -125,7 +125,7 @@ def narrate_insights(
 
     explained = top.get("explanation_status") == "ok"
     why_text = "read the AI explanation" if explained else "why is this breaking out?"
-    why_link = f'<a href="/dashboard?niche={niche}">{why_text} →</a>'
+    why_link = f'<a href="/dashboard?niche={html.escape(niche)}">{why_text} →</a>'
 
     lead_variants = [
         lambda: f"That's the story right now: {title_link} from <b>{channel}</b> is "
@@ -306,7 +306,7 @@ def render_state_page(
 
     niche_title = _niche_title(niche)
     page_title = f"{niche_title} on YouTube — breakout report | Outlier Intelligence Engine"
-    page_url = f"https://app.onavani.com/state/{niche}"
+    page_url = f"https://app.onavani.com/state/{html.escape(niche)}"
     dateline = datetime.now(UTC).strftime("%A, %B %-d")
     channels_n = stats["channels"]
     ch_word = "channel" if channels_n == 1 else "channels"
@@ -397,7 +397,7 @@ def render_state_page(
       <div class="footer">Scored continuously across <b>{channels_n:,}</b>
         {html.escape(niche_title)} {ch_word} · velocity = views/day vs. this
         channel's own normal ·
-        <a href="/dashboard?niche={niche}">Open the dashboard →</a></div>
+        <a href="/dashboard?niche={html.escape(niche)}">Open the dashboard →</a></div>
     </div>
   </div>
 </body>

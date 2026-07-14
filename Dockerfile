@@ -43,6 +43,14 @@ COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini seeds.yaml ./
 
+# Run as a non-root user — everything above (apt-get, the Deno install,
+# uv sync) needs root, but the actual running process doesn't. Create the
+# user last and chown /app in one layer, rather than earlier, so none of
+# the cached build layers above have to change.
+RUN useradd --create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+USER appuser
+
 # Railway injects $PORT; default 8000 for local/compose.
 EXPOSE 8000
 # Auto-run migrations on deploy (idempotent — no-op when already at head), then serve.
