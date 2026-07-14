@@ -38,6 +38,24 @@ MODEL_NAME = "gpt-4o-mini"
 MAX_TOOL_ROUNDS = 4  # bounds worst-case cost per question — a few lookups, then an answer
 MAX_HISTORY_MESSAGES = 12  # caps how much prior conversation gets resent each turn
 
+# $ per 1M tokens — used to turn OpenAI's real usage.prompt_tokens/
+# completion_tokens (not an estimate) into a real dollar cost per
+# question, for app/assistant_credit.py's monthly cap. Keyed by model
+# name so a future MODEL_NAME change doesn't silently mis-price
+# already-logged AssistantUsage rows for the old model.
+MODEL_PRICING = {
+    "gpt-4o-mini": {"input": 0.15, "output": 0.60},
+}
+
+
+def _cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    price = MODEL_PRICING.get(model)
+    if price is None:
+        logger.warning("No pricing entry for model %r — assistant usage logged as $0", model)
+        return 0.0
+    return (prompt_tokens * price["input"] + completion_tokens * price["output"]) / 1_000_000
+
+
 SYSTEM_PROMPT = (
     "You are an analyst assistant for Outlier Intelligence Engine, a YouTube "
     "breakout-detection dashboard. Answer questions about tracked niches, "
@@ -266,9 +284,14 @@ async def answer_question(
     """Runs the tool-calling loop: ask the model, execute any tool calls it
     requests against real data, feed the results back, repeat up to
     MAX_TOOL_ROUNDS times, then return whatever final text answer it
-    gives. Returns {"answer": str, "history": list[dict]} — history is
-    the trimmed conversation the caller should send back on the next
-    turn for follow-up questions."""
+    gives. Returns {"answer": str, "history": list[dict], "cost_usd":
+    float, "prompt_tokens": int, "completion_tokens": int} — cost is
+    computed from OpenAI's actual reported usage across every round of
+    this one question (a tool-calling question can be 2+ real API calls,
+    not one), not an estimate, since app/assistant_credit.py's monthly
+    cap depends on it being accurate. history is the trimmed conversation
+    the caller should send back on the next turn for follow-up
+    questions."""
     from openai import AsyncOpenAI
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
@@ -276,6 +299,9 @@ async def answer_question(
     trimmed_history = (history or [])[-MAX_HISTORY_MESSAGES:]
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, *trimmed_history]
     messages.append({"role": "user", "content": question})
+
+    prompt_tokens = 0
+    completion_tokens = 0
 
     for _ in range(MAX_TOOL_ROUNDS):
         resp = await client.chat.completions.create(
@@ -285,6 +311,9 @@ async def answer_question(
             max_tokens=500,
             temperature=0.3,
         )
+        if resp.usage is not None:
+            prompt_tokens += resp.usage.prompt_tokens
+            completion_tokens += resp.usage.completion_tokens
         msg = resp.choices[0].message
         if not msg.tool_calls:
             answer = (msg.content or "").strip()
@@ -292,7 +321,13 @@ async def answer_question(
                 {"role": "user", "content": question},
                 {"role": "assistant", "content": answer},
             ]
-            return {"answer": answer, "history": new_history[-MAX_HISTORY_MESSAGES:]}
+            return {
+                "answer": answer,
+                "history": new_history[-MAX_HISTORY_MESSAGES:],
+                "cost_usd": _cost_usd(MODEL_NAME, prompt_tokens, completion_tokens),
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            }
 
         messages.append(
             {
@@ -326,4 +361,10 @@ async def answer_question(
         {"role": "user", "content": question},
         {"role": "assistant", "content": fallback},
     ]
-    return {"answer": fallback, "history": new_history[-MAX_HISTORY_MESSAGES:]}
+    return {
+        "answer": fallback,
+        "history": new_history[-MAX_HISTORY_MESSAGES:],
+        "cost_usd": _cost_usd(MODEL_NAME, prompt_tokens, completion_tokens),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }

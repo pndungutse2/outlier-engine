@@ -2036,6 +2036,19 @@ async function submitAssistantQuestion(question) {
     pending.remove();
     if (!data.logged_in) { showGate(); return; }
     if (data.status === "paywalled") { showUpgradeModal(); return; }
+    if (data.status === "credit_exhausted") {
+      // timeZone: "UTC" is required here — resets_at is the start of next
+      // UTC month (app/assistant_credit.py's next_reset_at), and without
+      // pinning the format to UTC, toLocaleDateString silently renders it
+      // in the viewer's local timezone, showing the wrong calendar day
+      // for anyone west of UTC.
+      const resetDate = data.resets_at
+        ? new Date(data.resets_at).toLocaleDateString(undefined, { month: "long", day: "numeric", timeZone: "UTC" })
+        : "next month";
+      appendAssistantMessage(messagesBox, "assistant",
+        `You've used this month's assistant credit — it resets ${resetDate}.`);
+      return;
+    }
     if (data.status === "unavailable" || !data.answer) {
       appendAssistantMessage(messagesBox, "assistant", "The assistant isn't available right now — try again later.");
       return;

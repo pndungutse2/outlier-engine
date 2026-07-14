@@ -499,3 +499,29 @@ class AlertSubscription(Base):
             "ix_alert_subscriptions_lookup", "subscriber_id", "niche", "method", unique=True
         ),
     )
+
+
+class AssistantUsage(Base):
+    """One row per Assistant question (app/assistant.py's answer_question,
+    not per OpenAI call — a tool-calling question can be 2+ real API
+    calls, this logs the summed cost of the whole question). cost_usd is
+    computed from OpenAI's actual reported token usage, not an estimate.
+    Append-only, same shape as StatSnapshot/SubscriberUnlock — the
+    running "how much has this subscriber spent this month" figure
+    (app/assistant_credit.py) is a SUM over this table since
+    period-start, not a separately maintained counter, so it can never
+    drift from what was actually logged."""
+
+    __tablename__ = "assistant_usage"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    model: Mapped[str] = mapped_column(String(50))
+    prompt_tokens: Mapped[int] = mapped_column(Integer)
+    completion_tokens: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (Index("ix_assistant_usage_sub_time", "subscriber_id", "created_at"),)

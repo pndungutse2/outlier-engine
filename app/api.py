@@ -35,7 +35,8 @@ from app.account import delete_account
 from app.admin_auth import require_admin
 from app.alerts import create_or_update_subscription, delete_subscription, list_subscriptions
 from app.analyze import METHODS
-from app.assistant import answer_question
+from app.assistant import MODEL_NAME, answer_question
+from app.assistant_credit import has_credit, next_reset_at, record_usage
 from app.auth import (
     SESSION_COOKIE,
     SESSION_TTL,
@@ -332,8 +333,11 @@ async def assistant_ask(
     chat over Trend Engine/Knowledge Graph/Creator Intelligence data (see
     app/assistant.py). Paid-only from v1 — no free-tier ledger the way
     explanations have one (SubscriberUnlock is video-keyed; a chat
-    question isn't), and a multi-round tool-calling conversation costs
-    meaningfully more per question than a single explanation."""
+    question isn't). Metered by a real monthly $ credit
+    (app/assistant_credit.py) instead: "paid" caps out at
+    MONTHLY_CREDIT_USD of actual OpenAI spend per subscriber per month,
+    checked before the call (never mid-question) and logged from
+    OpenAI's real reported token usage afterward, not an estimate."""
     sub = await get_current_subscriber(db, session)
     if sub is None:
         return {"logged_in": False}
@@ -346,7 +350,23 @@ async def assistant_ask(
     if not question:
         return {"logged_in": True, "status": "unavailable", "answer": None}
 
+    if not await has_credit(db, sub):
+        return {
+            "logged_in": True,
+            "status": "credit_exhausted",
+            "answer": None,
+            "resets_at": next_reset_at().isoformat(),
+        }
+
     result = await answer_question(db, question, body.history)
+    await record_usage(
+        db,
+        sub.id,
+        MODEL_NAME,
+        result["prompt_tokens"],
+        result["completion_tokens"],
+        result["cost_usd"],
+    )
     return {
         "logged_in": True,
         "status": "ok",
