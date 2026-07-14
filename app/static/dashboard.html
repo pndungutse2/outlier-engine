@@ -59,11 +59,11 @@
   @media (prefers-reduced-motion: reduce) { .live-dot.live { animation: none; } }
 
   button { font: inherit; }
-  .ghost, #refresh { font-size: 12.5px; font-weight: 700; color: var(--text-primary); background: transparent;
+  .ghost { font-size: 12.5px; font-weight: 700; color: var(--text-primary); background: transparent;
     border: 1px solid var(--border-strong); border-radius: 7px; padding: 8px 13px; cursor: pointer;
     box-shadow: var(--shadow); }
-  .ghost:hover, #refresh:hover { border-color: var(--series-1); color: var(--series-1); }
-  .ghost:disabled, #refresh:disabled { opacity: .5; cursor: default; }
+  .ghost:hover { border-color: var(--series-1); color: var(--series-1); }
+  .ghost:disabled { opacity: .5; cursor: default; }
 
   /* ---------- cards ---------- */
   .card { position: relative; background: var(--surface); border: 1px solid var(--border);
@@ -256,10 +256,39 @@
   .signup-close { background: transparent; border: 0; color: var(--muted); cursor: pointer;
     font-size: 16px; line-height: 1; padding: 4px; }
 
-  /* ---------- account area + preview gate ---------- */
-  #account-area { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  #account-area .who { color: var(--text-secondary); max-width: 160px; overflow: hidden;
+  /* ---------- account menu + preview gate ----------
+     Pause/Refresh/Manage billing/Delete account used to sit as flat
+     buttons in the topbar, always visible. Tucked behind a single avatar
+     trigger instead — a paid subscriber's topbar now shows nothing but a
+     status dot and this button, not a row of things (one of them
+     destructive) inviting an idle click. Upgrade stays a direct, visible
+     button for free-tier users — the one action here we want easy to
+     reach, not tucked away. */
+  .account-menu-wrap { position: relative; }
+  .account-avatar { width: 34px; height: 34px; border-radius: 50%; flex: none;
+    background: linear-gradient(145deg, rgba(78,225,255,0.22), rgba(139,124,255,0.14));
+    border: 1px solid var(--border-strong); color: var(--series-1); font-family: var(--mono);
+    font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; }
+  .account-avatar:hover { border-color: var(--series-1); }
+  .account-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; min-width: 220px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: var(--shadow-lift); padding: 6px; }
+  .account-menu-head { padding: 8px 10px 6px; }
+  .account-menu-email { font-size: 12.5px; color: var(--text-primary); overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
+  .plan-pill { display: inline-block; margin-top: 5px; font-size: 10.5px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 5px;
+    color: var(--text-secondary); background: var(--surface-2); font-family: var(--mono); }
+  .plan-pill.paid { color: var(--good); background: rgba(57,255,136,0.1); }
+  .account-menu-divider { height: 1px; background: var(--border); margin: 6px 2px; }
+  .account-menu-item { display: block; width: 100%; text-align: left; background: transparent;
+    border: 0; color: var(--text-primary); font-size: 13px; padding: 8px 10px; border-radius: 6px;
+    cursor: pointer; }
+  .account-menu-item:hover { background: var(--surface-2); }
+  .account-menu-item:disabled { opacity: .5; cursor: default; }
+  .account-menu-danger { color: var(--muted); font-size: 12px; }
+  .account-menu-danger:hover { color: var(--critical); background: rgba(255,100,115,0.08); }
 
   #content.gated { filter: blur(4px); pointer-events: none; user-select: none; }
 
@@ -414,8 +443,8 @@
     .sub { font-size: 12px; }
     .topbar-right { gap: 6px; }
     #live-text { display: none; } /* the dot alone carries live/paused state; text just eats space */
-    .ghost, #refresh { padding: 9px 11px; font-size: 12.5px; }
-    #account-area .who { max-width: 90px; }
+    .ghost { padding: 9px 11px; font-size: 12.5px; }
+    .account-menu { min-width: 200px; }
 
     .filters { gap: 8px; }
     .method-note { display: none; } /* redundant with the toggle labels; pure vertical cost on a phone */
@@ -495,9 +524,25 @@
         <span class="live-dot live" id="live-dot"></span>
         <span id="live-text">—</span>
       </div>
-      <button type="button" id="pause-toggle" class="ghost">Pause</button>
-      <div id="account-area"></div>
-      <button type="button" id="refresh">↻ Refresh</button>
+      <button type="button" id="signin-btn" class="ghost" hidden>Sign in</button>
+      <button type="button" id="upgrade-btn" class="ghost" hidden>Upgrade</button>
+      <div class="account-menu-wrap" id="account-menu-wrap" hidden>
+        <button type="button" id="account-menu-trigger" class="account-avatar"
+          aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">?</button>
+        <div class="account-menu" id="account-menu" role="menu" hidden>
+          <div class="account-menu-head">
+            <div class="account-menu-email" id="account-menu-email"></div>
+            <span class="plan-pill" id="account-menu-plan"></span>
+          </div>
+          <div class="account-menu-divider"></div>
+          <button type="button" class="account-menu-item" id="pause-toggle" role="menuitem">Pause</button>
+          <button type="button" class="account-menu-item" id="refresh" role="menuitem">↻ Refresh now</button>
+          <button type="button" class="account-menu-item" id="account-menu-billing" role="menuitem" hidden>Manage billing</button>
+          <div class="account-menu-divider"></div>
+          <button type="button" class="account-menu-item" id="account-menu-logout" role="menuitem">Log out</button>
+          <button type="button" class="account-menu-item account-menu-danger" id="account-menu-delete" role="menuitem">Delete account</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -2303,45 +2348,77 @@ async function startBillingPortal() {
   }
 }
 
+// Static markup (topbar), toggled/updated here rather than rebuilt from
+// scratch each call — renderAccountArea runs on every 30s auth poll, and
+// a full innerHTML teardown would silently close the account menu out
+// from under anyone who had it open, mid-decision, on a re-poll.
+function openAccountMenu() {
+  document.getElementById("account-menu").hidden = false;
+  document.getElementById("account-menu-trigger").setAttribute("aria-expanded", "true");
+}
+function closeAccountMenu() {
+  document.getElementById("account-menu").hidden = true;
+  document.getElementById("account-menu-trigger").setAttribute("aria-expanded", "false");
+}
+document.getElementById("account-menu-trigger").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const menu = document.getElementById("account-menu");
+  if (menu.hidden) openAccountMenu(); else closeAccountMenu();
+});
+document.addEventListener("click", (e) => {
+  const wrap = document.getElementById("account-menu-wrap");
+  if (!wrap.hidden && !document.getElementById("account-menu").hidden && !wrap.contains(e.target)) {
+    closeAccountMenu();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAccountMenu();
+});
+// Delegated: whichever menu item fires (pause, refresh, billing, log out,
+// delete), close the menu afterward — one listener instead of repeating
+// closeAccountMenu() in each item's own handler.
+document.getElementById("account-menu").addEventListener("click", (e) => {
+  if (e.target.closest(".account-menu-item")) closeAccountMenu();
+});
+
+document.getElementById("upgrade-btn").addEventListener("click", () => showUpgradeModal());
+document.getElementById("signin-btn").addEventListener("click", () => showGate());
+document.getElementById("account-menu-billing").addEventListener("click", startBillingPortal);
+document.getElementById("account-menu-logout").addEventListener("click", async () => {
+  await fetch("/auth/logout", { method: "POST" });
+  location.reload();
+});
+document.getElementById("account-menu-delete").addEventListener("click", showDeleteAccountModal);
+
 function renderAccountArea(data) {
   STATE.loggedIn = !!data.logged_in;
   STATE.plan = data.logged_in ? (data.plan || "free") : null;
   STATE.email = data.logged_in ? data.email : null;
 
-  const box = document.getElementById("account-area");
-  box.innerHTML = "";
+  const signinBtn = document.getElementById("signin-btn");
+  const upgradeBtn = document.getElementById("upgrade-btn");
+  const menuWrap = document.getElementById("account-menu-wrap");
+
   if (data.logged_in) {
-    box.appendChild(el("span", { class: "who", text: data.name || data.email }));
-    if (data.plan === "paid") {
-      const manage = el("button", { type: "button", class: "ghost", text: "Manage billing" });
-      manage.addEventListener("click", startBillingPortal);
-      box.appendChild(manage);
-    } else {
-      // Proactive upgrade entry point — visible before anyone ever hits
-      // the 3-free-explanation wall, not just once they're blocked.
-      const upgrade = el("button", { type: "button", class: "ghost", text: "Upgrade" });
-      upgrade.addEventListener("click", showUpgradeModal);
-      box.appendChild(upgrade);
-    }
-    const out = el("button", { type: "button", class: "ghost", text: "Log out" });
-    out.addEventListener("click", async () => {
-      await fetch("/auth/logout", { method: "POST" });
-      location.reload();
-    });
-    box.appendChild(out);
-    // Deliberately understated — a small text link, not a button matching
-    // "Log out"'s visual weight, so a destructive action isn't as easy to
-    // misclick as a routine one.
-    const del = el("button", { type: "button", class: "danger-link", text: "Delete account" });
-    del.addEventListener("click", showDeleteAccountModal);
-    box.appendChild(del);
+    signinBtn.hidden = true;
+    // Proactive upgrade entry point for free tier — visible before anyone
+    // ever hits the 3-free-explanation wall. Hidden for paid subscribers,
+    // who instead get "Manage billing" inside the menu below.
+    upgradeBtn.hidden = STATE.plan === "paid";
+    menuWrap.hidden = false;
+
+    const label = (data.name || data.email || "?").trim().charAt(0).toUpperCase() || "?";
+    document.getElementById("account-menu-trigger").textContent = label;
+    document.getElementById("account-menu-email").textContent = data.name || data.email;
+    const pill = document.getElementById("account-menu-plan");
+    pill.textContent = STATE.plan === "paid" ? "Paid plan" : "Free plan";
+    pill.className = "plan-pill" + (STATE.plan === "paid" ? " paid" : "");
+    document.getElementById("account-menu-billing").hidden = STATE.plan !== "paid";
   } else {
-    const upgrade = el("button", { type: "button", class: "ghost", text: "Upgrade" });
-    upgrade.addEventListener("click", showUpgradeModal);
-    box.appendChild(upgrade);
-    const inBtn = el("button", { type: "button", class: "ghost", text: "Sign in" });
-    inBtn.addEventListener("click", () => showGate());
-    box.appendChild(inBtn);
+    signinBtn.hidden = false;
+    upgradeBtn.hidden = false;
+    menuWrap.hidden = true;
+    closeAccountMenu();
   }
   if (STATE.data) syncFilterLockUI();
 }
