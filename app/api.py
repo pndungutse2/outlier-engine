@@ -3,7 +3,6 @@ self-contained dashboard at GET /dashboard backed by GET /api/dashboard."""
 
 import asyncio
 import html
-import shutil
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -31,7 +30,6 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-from starlette.background import BackgroundTask
 
 from app.account import delete_account
 from app.admin_auth import require_admin
@@ -98,7 +96,6 @@ from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
 from app.subscribers import subscribe as subscribe_email
 from app.subscribers import unsubscribe as unsubscribe_email
-from app.video_download import download_video
 
 router = APIRouter(tags=["outliers"])
 
@@ -728,39 +725,6 @@ async def public_social_card(
     return Response(content=render_overview_card(items), media_type="image/png")
 
 
-@router.get("/videos/{video_id}/download")
-async def download_video_endpoint(
-    video_id: str,
-    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
-    db: AsyncSession = Depends(get_db),
-):
-    """Paid-only: downloads a tracked video's real file (video+audio, via
-    yt-dlp) so a subscriber can review it locally — e.g. before commenting
-    on it — without opening YouTube by hand. Real backend enforcement, not
-    just a UI gate like the age/views filters: an unrestricted download
-    endpoint is a real bandwidth/abuse cost, not just a product upsell.
-    Scoped to videos we actually track, not an open YouTube-downloader
-    proxy for arbitrary ids."""
-    sub = await get_current_subscriber(db, session)
-    if sub is None:
-        raise HTTPException(401, "sign in first")
-    if not is_paid(sub):
-        raise HTTPException(402, "upgrade required")
-    tracked = (await db.execute(select(Video.id).where(Video.id == video_id))).scalar_one_or_none()
-    if tracked is None:
-        raise HTTPException(404, "not a tracked video")
-    try:
-        path = await download_video(video_id)
-    except Exception as e:
-        raise HTTPException(502, f"download failed: {e}") from None
-    return FileResponse(
-        path,
-        media_type="video/mp4",
-        filename=f"{video_id}.mp4",
-        background=BackgroundTask(shutil.rmtree, Path(path).parent, ignore_errors=True),
-    )
-
-
 @router.get("/api/videos/{video_id}/trend")
 async def video_trend(
     video_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
@@ -853,10 +817,9 @@ async def topic_trend(
 
 def _require_paid_subscriber(sub) -> None:
     """Shared gate for the Channel Insights modal's five endpoints
-    (similar/cadence/patterns/growth/recommendations) — paid-only, same
-    enforcement shape as /videos/{id}/download: real backend checks, not
-    just a hidden UI button, since each of these is real per-request
-    compute (several DB queries), not a static asset."""
+    (similar/cadence/patterns/growth/recommendations) — paid-only, real
+    backend checks, not just a hidden UI button, since each of these is
+    real per-request compute (several DB queries), not a static asset."""
     if sub is None:
         raise HTTPException(401, "sign in first")
     if not is_paid(sub):
