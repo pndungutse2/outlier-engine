@@ -97,6 +97,12 @@ from app.subscribers import InvalidEmail
 from app.subscribers import count_active as count_active_subscribers
 from app.subscribers import subscribe as subscribe_email
 from app.subscribers import unsubscribe as unsubscribe_email
+from app.watchlist import (
+    MAX_WATCHLIST_SIZE,
+    add_to_watchlist,
+    list_watchlist,
+    remove_from_watchlist,
+)
 
 router = APIRouter(tags=["outliers"])
 
@@ -447,6 +453,67 @@ async def alerts_delete(
     if not deleted:
         raise HTTPException(404, "alert not found")
     return {"logged_in": True, "deleted": alert_id}
+
+
+class WatchlistAddIn(BaseModel):
+    handle: str
+    niche: str
+
+
+@router.post("/watchlist/add")
+async def watchlist_add(
+    body: WatchlistAddIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Paid: add a channel to the subscriber's personal watchlist — the
+    direct answer to "I searched a competitor and we don't track them."
+    See app/watchlist.py for the shared-resource resolve/seed logic."""
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    if not is_paid(sub):
+        return {"logged_in": True, "status": "paywalled"}
+    handle = body.handle.strip()
+    niche = body.niche.strip()
+    if not handle or not niche:
+        raise HTTPException(400, "handle and niche are required")
+    result = await add_to_watchlist(db, sub.id, handle, niche)
+    return {"logged_in": True, **result}
+
+
+@router.get("/watchlist")
+async def watchlist_get(
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    if not is_paid(sub):
+        return {
+            "logged_in": True,
+            "status": "paywalled",
+            "watchlist": [],
+            "max_size": MAX_WATCHLIST_SIZE,
+        }
+    entries = await list_watchlist(db, sub.id)
+    return {"logged_in": True, "status": "ok", "watchlist": entries, "max_size": MAX_WATCHLIST_SIZE}
+
+
+@router.delete("/watchlist/{channel_id}")
+async def watchlist_delete(
+    channel_id: str,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        return {"logged_in": False}
+    removed = await remove_from_watchlist(db, sub.id, channel_id)
+    if not removed:
+        raise HTTPException(404, "not on your watchlist")
+    return {"logged_in": True, "removed": channel_id}
 
 
 class CheckoutIn(BaseModel):

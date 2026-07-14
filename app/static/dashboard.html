@@ -371,6 +371,14 @@
     cursor: pointer; padding: 2px 6px; }
   .alert-row-remove:hover { color: var(--critical); }
 
+  /* ---------- watchlist: bad-signal fix, paid per-user channel add ---------- */
+  .watchlist-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .watchlist-row:last-child { border-bottom: none; }
+  .watchlist-row-title { font-weight: 600; }
+  .watchlist-row-meta { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .watchlist-row-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
   /* ---------- "why is this breaking out" — demand-signal CTA ---------- */
   .why-btn { font-size: 11px; font-weight: 600; color: var(--series-1); background: transparent;
     border: 1px solid var(--series-1); border-radius: 999px; padding: 2px 9px; margin-left: 6px;
@@ -609,6 +617,22 @@
         <div id="channels-wrap" style="overflow-x:auto"><table id="channels"></table></div>
         <div class="empty" id="channels-empty" hidden></div>
         <div class="table-foot" id="channels-count"></div>
+      </div>
+
+      <div class="card" id="watchlist-card">
+        <div class="card-head">
+          <h2>Your watchlist</h2>
+          <span class="pill" id="watchlist-lock-badge">Paid</span>
+        </div>
+        <p class="note">Track up to <span id="watchlist-max">10</span> channels of your choosing — a competitor,
+          anyone not already in a tracked niche. Full insights build up over the next few days as we collect data.</p>
+        <form class="signup-form" id="watchlist-form">
+          <input type="text" id="watchlist-handle" placeholder="@channelhandle or a youtube.com/@… URL" />
+          <select id="watchlist-niche"></select>
+          <button type="submit" class="ghost">Add</button>
+          <span class="signup-msg" id="watchlist-msg"></span>
+        </form>
+        <div id="watchlist-list"></div>
       </div>
 
       <div class="card" id="alerts-card">
@@ -1795,6 +1819,7 @@ function syncFilterLockUI() {
   document.getElementById("age-lock-badge").hidden = isPaid;
   document.getElementById("views-lock-badge").hidden = isPaid;
   document.getElementById("assistant-lock-badge").hidden = isPaid;
+  document.getElementById("watchlist-lock-badge").hidden = isPaid;
 }
 
 function render(opts = {}) {
@@ -1841,6 +1866,10 @@ function render(opts = {}) {
     const alertsSel = document.getElementById("alerts-niche");
     alertsSel.innerHTML = "";
     d.niches.forEach(n => alertsSel.appendChild(el("option", { value: n, text: n })));
+
+    const watchlistSel = document.getElementById("watchlist-niche");
+    watchlistSel.innerHTML = "";
+    d.niches.forEach(n => watchlistSel.appendChild(el("option", { value: n, text: n })));
   }
   sel.value = STATE.niche || "";
 
@@ -2072,6 +2101,90 @@ document.getElementById("assistant-form").addEventListener("submit", (e) => {
   submitAssistantQuestion(question);
 });
 
+// ---------- watchlist: paid per-user channel add ----------
+const WATCHLIST_STATE = { maxSize: 10 };
+
+function renderWatchlist(entries) {
+  const box = document.getElementById("watchlist-list");
+  box.innerHTML = "";
+  entries.forEach((c) => {
+    const row = el("div", { class: "watchlist-row" });
+    row.appendChild(el("span", {}, [
+      el("span", { class: "watchlist-row-title", text: c.title }),
+      el("span", { class: "watchlist-row-meta", text: `${c.niche} · ${fmt(c.subscriber_count)} subs` }),
+    ]));
+    const actions = el("span", { class: "watchlist-row-actions" }, [insightsButton(c.channel_id, c.title)]);
+    const rm = el("button", { type: "button", class: "alert-row-remove", text: "Remove" });
+    rm.addEventListener("click", async () => {
+      try {
+        await fetch(`/watchlist/${encodeURIComponent(c.channel_id)}`, { method: "DELETE" });
+      } catch { /* best-effort — loadWatchlist() below reconciles either way */ }
+      loadWatchlist();
+    });
+    actions.appendChild(rm);
+    row.appendChild(actions);
+    box.appendChild(row);
+  });
+}
+
+async function loadWatchlist() {
+  if (!STATE.loggedIn || STATE.plan !== "paid") return;
+  try {
+    const r = await fetch("/watchlist");
+    const data = await r.json();
+    if (!data.logged_in || data.status !== "ok") return;
+    WATCHLIST_STATE.maxSize = data.max_size || WATCHLIST_STATE.maxSize;
+    document.getElementById("watchlist-max").textContent = WATCHLIST_STATE.maxSize;
+    renderWatchlist(data.watchlist || []);
+  } catch { /* silent — this is a background refresh, not a user action */ }
+}
+
+document.getElementById("watchlist-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!STATE.loggedIn) { showGate(); return; }
+  if (STATE.plan !== "paid") { showUpgradeModal(); return; }
+  const msg = document.getElementById("watchlist-msg");
+  const handle = document.getElementById("watchlist-handle").value.trim();
+  const niche = document.getElementById("watchlist-niche").value;
+  if (!handle || !niche) {
+    msg.className = "signup-msg bad"; msg.textContent = "Enter a channel handle and pick a niche.";
+    return;
+  }
+  msg.className = "signup-msg"; msg.textContent = "Adding…";
+  try {
+    const r = await fetch("/watchlist/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handle, niche }),
+    });
+    const data = await r.json();
+    if (!data.logged_in) { showGate(); msg.textContent = ""; return; }
+    if (data.status === "paywalled") { showUpgradeModal(); msg.textContent = ""; return; }
+    if (data.status === "limit_reached") {
+      msg.className = "signup-msg bad";
+      msg.textContent = `You've reached the ${WATCHLIST_STATE.maxSize}-channel limit — remove one first.`;
+      return;
+    }
+    if (data.status === "not_found" || data.status === "invalid_handle") {
+      msg.className = "signup-msg bad";
+      msg.textContent = "Couldn't find that channel — check the handle and try again.";
+      return;
+    }
+    if (data.status !== "ok") {
+      msg.className = "signup-msg bad"; msg.textContent = "Something went wrong — try again.";
+      return;
+    }
+    msg.className = "signup-msg ok";
+    msg.textContent = data.newly_tracked
+      ? `Added — we've started tracking ${data.channel.title}. Full insights build up over the next few days.`
+      : `Added ${data.channel.title}.`;
+    document.getElementById("watchlist-handle").value = "";
+    loadWatchlist();
+  } catch {
+    msg.className = "signup-msg bad"; msg.textContent = "Couldn't add that — try again.";
+  }
+});
+
 // ---------- roadmap Reporting: standing outlier alerts ----------
 function renderAlertsList(alerts) {
   const box = document.getElementById("alerts-list");
@@ -2299,6 +2412,7 @@ async function checkAuth() {
     hideGate();
     if (wasGateOpen && gateUpgradeIntent) { gateUpgradeIntent = false; startCheckout(); }
     loadMyAlerts();
+    loadWatchlist();
   } else if (nextGateAt === null) {
     scheduleGate(GATE_DELAY_MS);
   }

@@ -525,3 +525,28 @@ class AssistantUsage(Base):
     )
 
     __table_args__ = (Index("ix_assistant_usage_sub_time", "subscriber_id", "created_at"),)
+
+
+class WatchlistEntry(Base):
+    """Paid feature: a subscriber's personally-curated list of channels to
+    track, on top of (not instead of) niche-based discovery — the direct
+    answer to "I searched a competitor and we don't track them." Capped
+    at MAX_WATCHLIST_SIZE per subscriber (app/watchlist.py). channels is
+    a shared resource, not per-user: if a channel is already tracked
+    (niche discovery, another subscriber's watchlist, manual admin add),
+    adding it here just links to the existing row — no new YouTube API
+    cost. Only a genuinely new channel triggers a real (cheap, one-time)
+    resolve + seed refresh."""
+
+    __tablename__ = "watchlist_entries"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), index=True)
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_watchlist_entries_sub_channel", "subscriber_id", "channel_id", unique=True),
+    )
