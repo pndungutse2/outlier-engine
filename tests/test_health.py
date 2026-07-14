@@ -20,8 +20,14 @@ async def client():
         yield c
 
 
-async def test_root(client):
-    r = await client.get("/")
+async def test_root_redirects_to_dashboard(client):
+    r = await client.get("/", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/dashboard"
+
+
+async def test_status(client):
+    r = await client.get("/status")
     assert r.status_code == 200
     body = r.json()
     assert body["service"] == "outlier-engine"

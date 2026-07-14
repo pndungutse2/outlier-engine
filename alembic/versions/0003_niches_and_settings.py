@@ -49,7 +49,8 @@ def upgrade() -> None:
     )
     op.execute("INSERT INTO app_settings (id) VALUES (1)")
     op.execute(
-        "INSERT INTO niches (slug) SELECT DISTINCT niche FROM channels ON CONFLICT (slug) DO NOTHING"
+        "INSERT INTO niches (slug) SELECT DISTINCT niche FROM channels "
+        "ON CONFLICT (slug) DO NOTHING"
     )
 
 

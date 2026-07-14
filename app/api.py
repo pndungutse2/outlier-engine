@@ -1037,7 +1037,11 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
     videos_n = await _count(Video, Video.channel_id)
     baselines_n = await _count(ChannelBaseline, ChannelBaseline.channel_id)
 
-    snap_stmt = select(func.count()).select_from(StatSnapshot).join(Video, Video.id == StatSnapshot.video_id)
+    snap_stmt = (
+        select(func.count())
+        .select_from(StatSnapshot)
+        .join(Video, Video.id == StatSnapshot.video_id)
+    )
     if niche is not None:
         snap_stmt = snap_stmt.where(Video.channel_id.in_(channel_ids))
     snapshots_n = (await db.execute(snap_stmt)).scalar_one()

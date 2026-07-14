@@ -32,7 +32,8 @@ async def run_seed(db: AsyncSession = Depends(get_db)):
     try:
         by_niche = {}
         for entry in cfg["niches"]:
-            by_niche[entry["niche"]] = await seed_channels(db, yt, entry["channels"], entry["niche"])
+            count = await seed_channels(db, yt, entry["channels"], entry["niche"])
+            by_niche[entry["niche"]] = count
         return {"seeded": by_niche, "total": sum(by_niche.values()), "quota_used": yt.quota_used}
     finally:
         await yt.close()
