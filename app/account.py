@@ -16,11 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.billing import cancel_subscription
 from app.models import (
     AlertSubscription,
+    AssistantUsage,
     ExplainerInterest,
     LoginToken,
     Subscriber,
     SubscriberUnlock,
     UserSession,
+    WatchlistEntry,
 )
 
 logger = logging.getLogger("uvicorn.error")
@@ -47,6 +49,8 @@ async def delete_account(db: AsyncSession, subscriber: Subscriber) -> None:
     await db.execute(
         delete(AlertSubscription).where(AlertSubscription.subscriber_id == subscriber.id)
     )
+    await db.execute(delete(AssistantUsage).where(AssistantUsage.subscriber_id == subscriber.id))
+    await db.execute(delete(WatchlistEntry).where(WatchlistEntry.subscriber_id == subscriber.id))
     await db.execute(
         update(ExplainerInterest)
         .where(ExplainerInterest.subscriber_id == subscriber.id)
