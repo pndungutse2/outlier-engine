@@ -25,8 +25,10 @@ from app.discovery import discover_all_active_niches, discover_breakout_videos_a
 from app.explain import backfill_explanations
 from app.ingest import refresh_all
 from app.models import AppSettings
+from app.shorts import NoOutliersToPost, ShortsAssemblyError, post_short_now
 from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
+from app.youtube_upload import YouTubeNotConfigured, YouTubeUploadError
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -112,6 +114,26 @@ async def heartbeat() -> None:
             logger.info("Heartbeat: alert check due")
             await check_and_send_alerts(db)
             cfg.last_alerts_checked_at = now
+            await db.commit()
+
+        shorts_interval = timedelta(days=cfg.shorts_upload_interval_days)
+        shorts_due = cfg.last_shorts_upload_at is None or (
+            now - cfg.last_shorts_upload_at >= shorts_interval
+        )
+        if cfg.shorts_upload_enabled and shorts_due:
+            logger.info("Heartbeat: Shorts upload due")
+            # Always advances last_shorts_upload_at, success or failure —
+            # same reasoning as check_and_send_alerts: a persistent
+            # failure (bad credentials, a transient YouTube API error)
+            # should wait for the next interval, not retry every 15
+            # minutes until it happens to succeed.
+            try:
+                await post_short_now(db)
+            except NoOutliersToPost:
+                logger.info("Heartbeat: Shorts upload skipped — no current outliers")
+            except (ShortsAssemblyError, YouTubeNotConfigured, YouTubeUploadError):
+                logger.exception("Heartbeat: Shorts upload failed")
+            cfg.last_shorts_upload_at = now
             await db.commit()
 
 

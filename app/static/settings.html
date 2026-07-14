@@ -314,6 +314,35 @@
     </div>
 
     <div class="card">
+      <h2>YouTube Shorts</h2>
+      <p class="note">Automatically assembles today's top-outlier-per-niche carousel into a Short and uploads it
+        to YouTube — the same thing the "Post Short to YouTube" button on the social caption page does by hand.
+        Requires YOUTUBE_OAUTH_CLIENT_ID/SECRET/REFRESH_TOKEN to be set. Every upload lands Private until the
+        OAuth app passes YouTube's audit — flip it to Public/Unlisted by hand in YouTube Studio after checking it.
+        Starts off.</p>
+
+      <div class="toggle-row">
+        <input type="checkbox" id="s-shorts_upload_enabled" />
+        <label for="s-shorts_upload_enabled">Automated posting enabled</label>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="s-shorts_upload_interval_days">Post every (days)</label>
+          <input type="number" id="s-shorts_upload_interval_days" min="1" max="30" />
+        </div>
+        <div class="field">
+          <label>Last posted</label>
+          <div class="sub" id="s-last_shorts_upload_at">—</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="save-shorts-settings" class="primary">Save</button>
+        <button id="run-post-short">Post a Short now</button>
+      </div>
+      <div class="toast" id="shorts-toast"></div>
+    </div>
+
+    <div class="card">
       <h2>Billing</h2>
       <p class="note">3 free explanations per subscriber, then $9/month for unlimited via Stripe Checkout.
         Plan changes only ever come from Stripe's webhook — nothing to manage here.</p>
@@ -386,6 +415,9 @@ function fillSettingsForm(s) {
   document.getElementById("s-explanation_enabled").checked = s.explanation_enabled;
   document.getElementById("s-explanation_max_per_run").value = s.explanation_max_per_run;
   document.getElementById("s-last_explanation_at").textContent = fmtDate(s.last_explanation_at);
+  document.getElementById("s-shorts_upload_enabled").checked = s.shorts_upload_enabled;
+  document.getElementById("s-shorts_upload_interval_days").value = s.shorts_upload_interval_days;
+  document.getElementById("s-last_shorts_upload_at").textContent = fmtDate(s.last_shorts_upload_at);
 }
 
 function readSettingsForm() {
@@ -402,6 +434,8 @@ function readSettingsForm() {
     transcription_max_per_run: Number(document.getElementById("s-transcription_max_per_run").value),
     explanation_enabled: document.getElementById("s-explanation_enabled").checked,
     explanation_max_per_run: Number(document.getElementById("s-explanation_max_per_run").value),
+    shorts_upload_enabled: document.getElementById("s-shorts_upload_enabled").checked,
+    shorts_upload_interval_days: Number(document.getElementById("s-shorts_upload_interval_days").value),
   };
 }
 
@@ -671,6 +705,25 @@ document.getElementById("run-explain").addEventListener("click", async (e) => {
       `${r.candidates} candidate(s): ${JSON.stringify(r.by_status)}.`, true);
     await loadExplanationStats();
   } catch (e2) { toast("explanations-toast", `Run failed: ${e2.message}`, false); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+});
+
+document.getElementById("save-shorts-settings").addEventListener("click", async () => {
+  try {
+    STATE.settings = await api("/admin/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
+    fillSettingsForm(STATE.settings);
+    toast("shorts-toast", "Settings saved.", true);
+  } catch (e) { toast("shorts-toast", `Save failed: ${e.message}`, false); }
+});
+
+document.getElementById("run-post-short").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; const orig = btn.textContent; btn.textContent = "Posting…";
+  try {
+    const r = await api("/admin/social-caption/post-short", { method: "POST" });
+    toast("shorts-toast", `Posted: ${r.url}`, true);
+    STATE.settings = await api("/admin/settings");
+    fillSettingsForm(STATE.settings);
+  } catch (e2) { toast("shorts-toast", `Post failed: ${e2.message}`, false); }
   finally { btn.disabled = false; btn.textContent = orig; }
 });
 

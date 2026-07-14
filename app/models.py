@@ -288,12 +288,22 @@ class AppSettings(Base):
     # SMTP, not a YouTube API call), so unlike discovery/transcription/
     # explanation this checks every heartbeat tick when on, no interval knob.
     alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Automated posting of the daily top-outlier-per-niche Short to
+    # YouTube (app/shorts.py's post_short_now, same assembly the manual
+    # admin button already used) — off by default like every other
+    # automated feature here. Every upload lands Private (the OAuth app
+    # hasn't passed YouTube's audit yet — see app/youtube_upload.py), so
+    # this is meant to run unattended with a human flipping privacy by
+    # hand in YouTube Studio afterward, not a fully hands-off pipeline.
+    shorts_upload_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    shorts_upload_interval_days: Mapped[int] = mapped_column(Integer, default=1)
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_video_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_transcription_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_explanation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_alerts_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_shorts_upload_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

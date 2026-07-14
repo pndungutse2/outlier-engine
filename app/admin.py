@@ -38,7 +38,7 @@ from app.models import (
     Transcript,
     Video,
 )
-from app.shorts import ShortsAssemblyError, build_short_title, render_short_video
+from app.shorts import NoOutliersToPost, ShortsAssemblyError, post_short_now, render_short_video
 from app.social import (
     build_social_caption,
     carousel_slides,
@@ -53,12 +53,7 @@ from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
 from app.video_download import download_video
 from app.youtube import YouTubeClient
-from app.youtube_upload import (
-    YouTubeNotConfigured,
-    YouTubeUploadError,
-    is_configured,
-    upload_short,
-)
+from app.youtube_upload import YouTubeNotConfigured, YouTubeUploadError, is_configured
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -112,6 +107,8 @@ class SettingsIn(BaseModel):
     explanation_enabled: bool | None = None
     explanation_max_per_run: int | None = Field(default=None, ge=0, le=100)
     alerts_enabled: bool | None = None
+    shorts_upload_enabled: bool | None = None
+    shorts_upload_interval_days: int | None = Field(default=None, ge=1, le=30)
 
 
 @router.get("/settings")
@@ -455,30 +452,24 @@ async def social_caption_short_preview(db: AsyncSession = Depends(get_db)):
 @router.post("/social-caption/post-short")
 async def social_caption_post_short(db: AsyncSession = Depends(get_db)):
     """Assembles today's carousel slides into a silent vertical slideshow
-    (app/shorts.py) and uploads it to YouTube as an unlisted Short. Slower
-    than the Instagram post (ffmpeg encode + upload, not just API calls) —
-    the frontend shows a "Posting…" state for the whole synchronous call,
-    same one-click-one-post shape, no retries or scheduling here."""
+    (app/shorts.py) and uploads it to YouTube as a Short. Slower than the
+    Instagram post (ffmpeg encode + upload, not just API calls) — the
+    frontend shows a "Posting…" state for the whole synchronous call,
+    same one-click-one-post shape as the manual trigger. See
+    app/shorts.py's post_short_now — same function the scheduler and
+    /jobs/post-short call, so all three stay in sync."""
     if not is_configured():
         raise HTTPException(
             503,
             "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
             "YOUTUBE_OAUTH_REFRESH_TOKEN must all be set",
         )
-    items = await top_outlier_per_niche(db)
-    if not items:
-        raise HTTPException(404, "no current outliers to post")
-    slides = carousel_slides(items)
-    title = build_short_title(items)
-    description = build_social_caption(items)
-
     try:
-        video_bytes = await render_short_video(slides, items)
+        result = await post_short_now(db)
+    except NoOutliersToPost:
+        raise HTTPException(404, "no current outliers to post") from None
     except ShortsAssemblyError as e:
         raise HTTPException(500, f"video assembly failed: {e}") from None
-
-    try:
-        result = await upload_short(video_bytes, title, description)
     except YouTubeNotConfigured as e:
         raise HTTPException(503, str(e)) from None
     except YouTubeUploadError as e:

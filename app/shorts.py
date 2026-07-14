@@ -20,9 +20,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import narration
-from app.social import _VOID, render_follow_card, render_overview_card, render_share_card
+from app.models import AppSettings
+from app.social import (
+    _VOID,
+    build_social_caption,
+    carousel_slides,
+    render_follow_card,
+    render_overview_card,
+    render_share_card,
+    top_outlier_per_niche,
+)
+from app.youtube_upload import upload_short
 
 SHORT_W, SHORT_H = 1080, 1920
 SECONDS_PER_SLIDE = 3.5  # fallback duration when narration is unavailable
@@ -36,6 +48,10 @@ SLIDE_PADDING = 0.6
 
 class ShortsAssemblyError(Exception):
     """ffmpeg failed to assemble the slideshow."""
+
+
+class NoOutliersToPost(Exception):
+    """No current outlier in any niche — nothing to build a Short from."""
 
 
 def _letterbox(png_bytes: bytes) -> Image.Image:
@@ -171,3 +187,34 @@ def build_short_title(items: list[dict]) -> str:
     n = len(items)
     sector_word = "sector" if n == 1 else "sectors"
     return f"Today's Biggest YouTube Breakouts — {date_str} ({n} {sector_word}) #Shorts"
+
+
+async def post_short_now(db: AsyncSession) -> dict:
+    """Assembles today's top-outlier-per-niche carousel into a Short and
+    uploads it to YouTube — the single implementation shared by the
+    manual admin button (POST /admin/social-caption/post-short), the
+    manual /jobs/post-short trigger, and the scheduler's automatic run,
+    so all three stay in sync instead of drifting apart. Raises
+    NoOutliersToPost / ShortsAssemblyError / YouTubeNotConfigured /
+    YouTubeUploadError — every caller already knows how to turn those
+    into its own error response.
+
+    Records AppSettings.last_shorts_upload_at on success regardless of
+    which caller triggered it — a manual post today should count as
+    "already posted today" for the scheduler's own due-check too, so it
+    doesn't fire again a few minutes later and upload a near-duplicate
+    of what a human just posted by hand."""
+    items = await top_outlier_per_niche(db)
+    if not items:
+        raise NoOutliersToPost()
+    slides = carousel_slides(items)
+    title = build_short_title(items)
+    description = build_social_caption(items)
+    video_bytes = await render_short_video(slides, items)
+    result = await upload_short(video_bytes, title, description)
+
+    cfg = (await db.execute(select(AppSettings).where(AppSettings.id == 1))).scalar_one_or_none()
+    if cfg is not None:
+        cfg.last_shorts_upload_at = datetime.now(UTC)
+        await db.commit()
+    return result

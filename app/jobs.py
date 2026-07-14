@@ -19,6 +19,7 @@ from app.discovery import discover_all_active_niches, discover_breakout_videos_a
 from app.explain import backfill_explanations
 from app.ingest import refresh_all, seed_channels
 from app.models import AppSettings
+from app.shorts import post_short_now
 from app.transcribe import backfill_transcripts
 from app.youtube import YouTubeClient
 
@@ -128,3 +129,13 @@ async def run_check_alerts(db: AsyncSession = Depends(get_db)):
     automatically when app_settings.alerts_enabled is on — see /settings.
     No YouTube quota; sends email via SMTP if configured."""
     return await check_and_send_alerts(db)
+
+
+@router.post("/post-short")
+async def run_post_short(db: AsyncSession = Depends(get_db)):
+    """Assemble today's top-outlier-per-niche Short and upload it to
+    YouTube. Manual equivalent of what the scheduler does automatically
+    when app_settings.shorts_upload_enabled is on — see /settings. Same
+    underlying app/shorts.py.post_short_now the admin UI's "Post Short to
+    YouTube" button already calls."""
+    return await post_short_now(db)
