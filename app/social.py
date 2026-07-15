@@ -36,14 +36,33 @@ BROAD_TAGS = ["#youtubegrowth", "#creatoreconomy"]
 # above, eating into the 5-tag budget without anyone noticing.
 _STRAY_HASH_RE = re.compile(r"#(?=\w)")
 
+# Below this many real views, a high score is far more likely a stale
+# baseline artifact (a channel whose normal videos get near-nothing, so
+# even a modest real view count reads as an 800x "breakout") than a
+# genuine story worth featuring as this app's own content. Verified
+# against real production data before picking this number: score has
+# almost no correlation with view count on its own — legitimate
+# multi-million-view breakouts and 25k-view baseline artifacts both
+# show up at 100-800x scores, but view count alone cleanly separates
+# them (see the channel "Reaction on Comedy Videos", flagged 6 times
+# from 905 to 25,844 real views, vs. genuine hits in the same score
+# range sitting at multiple million views). A pure score ceiling was
+# considered and rejected — it would have cut the legitimate mega-hits
+# along with the noise.
+MIN_VIEWS_TO_FEATURE = 50_000
+
 
 async def top_outlier_per_niche(db: AsyncSession, method: str = "velocity_v1") -> list[dict]:
-    """The single highest-scoring current outlier in each tracked niche —
-    "who's winning right now," not a full top-N. Built on the same
-    latest-score-per-video subquery every other dashboard read uses, then
-    window-ranked by niche to keep only the #1 row. A niche with no
-    current outlier just doesn't appear — nothing to report is nothing
-    to post."""
+    """The single highest-scoring current outlier in each tracked niche
+    that also clears MIN_VIEWS_TO_FEATURE — "who's winning right now,"
+    not a full top-N, and not just whichever video has the most inflated
+    ratio against its own (possibly near-zero) baseline. Built on the
+    same latest-score-per-video subquery every other dashboard read
+    uses, then window-ranked by niche to keep only the #1 row among
+    videos that clear the view floor — so a niche whose raw top scorer
+    fails the floor still gets its next-best real contender, not
+    nothing. A niche with no outlier clearing the floor just doesn't
+    appear — nothing real to report is nothing to post."""
     latest = (
         select(OutlierScore)
         .where(OutlierScore.method == method)
@@ -52,6 +71,12 @@ async def top_outlier_per_niche(db: AsyncSession, method: str = "velocity_v1") -
         .subquery()
     )
     score = aliased(OutlierScore, latest)
+    latest_snap = (
+        select(StatSnapshot.video_id, StatSnapshot.view_count)
+        .distinct(StatSnapshot.video_id)
+        .order_by(StatSnapshot.video_id, StatSnapshot.captured_at.desc())
+        .subquery()
+    )
     ranked = (
         select(
             Channel.niche.label("niche"),
@@ -65,7 +90,8 @@ async def top_outlier_per_niche(db: AsyncSession, method: str = "velocity_v1") -
         )
         .join(score, score.video_id == Video.id)
         .join(Channel, Channel.id == Video.channel_id)
-        .where(score.is_outlier.is_(True))
+        .join(latest_snap, latest_snap.c.video_id == Video.id)
+        .where(score.is_outlier.is_(True), latest_snap.c.view_count >= MIN_VIEWS_TO_FEATURE)
         .subquery()
     )
     stmt = select(ranked).where(ranked.c.rn == 1).order_by(ranked.c.score.desc())
