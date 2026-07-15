@@ -31,6 +31,18 @@ logger = logging.getLogger("uvicorn.error")
 
 PATTERN_MIN_GAP = 0.05
 
+# Below this many real views, a high score is far more likely a stale
+# baseline artifact (a channel whose normal videos get near-nothing, so
+# even a modest real view count reads as an 800x "breakout") than a
+# genuine story worth leading with — same reasoning and same number as
+# app/social.py's top_outlier_per_niche(), which imports this constant
+# rather than duplicating it. Verified against real production data: a
+# channel whose baseline had gone stale after a content-genre pivot was
+# flagged 6 times from 905 to 25,844 real views at 18-800x scores,
+# indistinguishable by score alone from genuine multi-million-view
+# breakouts sitting in that same score range.
+MIN_VIEWS_TO_FEATURE = 50_000
+
 
 def pick_variant(seed: str, options: list):
     """Same hash as dashboard.html's pickVariant (hash*31 + charCode, & to
@@ -78,8 +90,23 @@ def narrate_insights(
             "med_age": 0,
         }
 
+    # The lead names one specific video as the day's story — that pick
+    # needs MIN_VIEWS_TO_FEATURE real views behind it, or a channel whose
+    # baseline has gone stale reads as "today's breakout" purely from a
+    # near-zero normal, not a real one (see the constant's own comment).
+    # Breadth counts below are deliberately NOT filtered the same way —
+    # those describe how many things are flagged in aggregate, a
+    # different, still-valid signal from naming one as the headline.
     sorted_scores = sorted(scores, key=lambda s: s["score"], reverse=True)
-    top = sorted_scores[0]
+    featurable = [s for s in sorted_scores if (s.get("view_count") or 0) >= MIN_VIEWS_TO_FEATURE]
+    if not featurable:
+        return {
+            "hook": "Nothing with real reach breaking out here right now.",
+            "lead": "Check back soon — nothing's cleared enough real views to call a breakout yet.",
+            "breadth": "",
+            "med_age": 0,
+        }
+    top = featurable[0]
     outliers = [s for s in scores if s["is_outlier"]]
     near = [s for s in scores if s["score"] >= 3 and not s["is_outlier"]]
     ages = sorted(s["age_days"] for s in scores)

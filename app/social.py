@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.digest import _niche_title
+from app.digest import MIN_VIEWS_TO_FEATURE, _niche_title
 from app.models import Channel, OutlierScore, StatSnapshot, Video
 
 LANDING_URL = "oie.onavani.com"
@@ -35,21 +35,6 @@ BROAD_TAGS = ["#youtubegrowth", "#creatoreconomy"]
 # name with a stray "#" would silently add tags outside the curated set
 # above, eating into the 5-tag budget without anyone noticing.
 _STRAY_HASH_RE = re.compile(r"#(?=\w)")
-
-# Below this many real views, a high score is far more likely a stale
-# baseline artifact (a channel whose normal videos get near-nothing, so
-# even a modest real view count reads as an 800x "breakout") than a
-# genuine story worth featuring as this app's own content. Verified
-# against real production data before picking this number: score has
-# almost no correlation with view count on its own — legitimate
-# multi-million-view breakouts and 25k-view baseline artifacts both
-# show up at 100-800x scores, but view count alone cleanly separates
-# them (see the channel "Reaction on Comedy Videos", flagged 6 times
-# from 905 to 25,844 real views, vs. genuine hits in the same score
-# range sitting at multiple million views). A pure score ceiling was
-# considered and rejected — it would have cut the legitimate mega-hits
-# along with the noise.
-MIN_VIEWS_TO_FEATURE = 50_000
 
 
 async def top_outlier_per_niche(db: AsyncSession, method: str = "velocity_v1") -> list[dict]:

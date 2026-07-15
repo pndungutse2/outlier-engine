@@ -1312,7 +1312,14 @@ function renderHero(scores) {
     emptyState(box, "No scored videos match the current filters.", "Try widening the niche, method, or format filter above.");
     return;
   }
-  const top = scores[0];
+  // scores arrives score-sorted (see render()'s sortedScores) — still
+  // need the real-reach floor before crowning one the hero, same
+  // reasoning as renderInsights just above.
+  const top = scores.find(x => (x.view_count ?? 0) >= MIN_VIEWS_TO_FEATURE);
+  if (!top) {
+    emptyState(box, "Nothing with real reach breaking out right now.", "Try widening the niche, method, or format filter above.");
+    return;
+  }
   box.classList.toggle("is-outlier", top.is_outlier);
   const left = el("div", { class: "hero-left" }, [
     el("div", { class: "hero-eyebrow", text: top.is_outlier ? "Breaking out right now" : "Trending toward a breakout" }),
@@ -1365,6 +1372,15 @@ function renderNicheStrip(d, scoresAllNiches) {
 }
 
 // ---------- insights ----------
+// Below this many real views, a high score is far more likely a stale
+// baseline artifact (a channel whose normal videos get near-nothing, so
+// even a modest real view count reads as an 800x "breakout") than a
+// genuine story worth leading with. Keep in sync by hand with
+// app/digest.py's MIN_VIEWS_TO_FEATURE (same value, same reasoning) —
+// no shared source between this JS and the Python port, same as every
+// other narrative constant/variant in this file.
+const MIN_VIEWS_TO_FEATURE = 50000;
+
 function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
 // Deterministic, not random-per-render: the same underlying story (same
 // top video, same counts) always picks the same phrasing, so the copy
@@ -1379,7 +1395,15 @@ function pickVariant(seed, options) {
 
 function renderInsights(d, scores, derived) {
   const s = d.stats, outliers = derived.outliers;
-  const top = scores[0];
+  // The lead names one specific video as the day's story — that pick
+  // needs real reach behind it, or a channel whose baseline has gone
+  // stale reads as "today's breakout" purely from a near-zero normal.
+  // Breadth stats below (near, medAge) intentionally still use the full
+  // unfiltered `scores` — those describe how many things are flagged in
+  // aggregate, a different, still-valid signal from naming one as the
+  // headline.
+  const sorted = [...scores].sort((a, b) => b.score - a.score);
+  const top = sorted.find(x => (x.view_count ?? 0) >= MIN_VIEWS_TO_FEATURE);
   const near = scores.filter(x => x.score >= 3 && !x.is_outlier).length;
   const ages = scores.map(x => x.age_days).sort((a, b) => a - b);
   const medAge = ages.length ? ages[Math.floor(ages.length / 2)] : 0;
@@ -1389,8 +1413,10 @@ function renderInsights(d, scores, derived) {
   box.appendChild(el("h2", { text: "What's happening right now" }));
 
   if (!top) {
-    box.appendChild(el("p", { class: "insight-lead",
-      text: "Nothing's breaking out in this view right now — try widening the niche or format filter above." }));
+    const text = scores.length
+      ? "Nothing with real reach breaking out in this view right now — try widening the niche or format filter above."
+      : "Nothing's breaking out in this view right now — try widening the niche or format filter above.";
+    box.appendChild(el("p", { class: "insight-lead", text }));
     return;
   }
 
