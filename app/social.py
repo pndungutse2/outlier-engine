@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.digest import _niche_title
-from app.models import Channel, OutlierScore, Video
+from app.models import Channel, OutlierScore, StatSnapshot, Video
 
 LANDING_URL = "oie.onavani.com"
 
@@ -311,6 +311,90 @@ def render_share_card(item: dict) -> bytes:
 
     _draw_footer(draw, pad)
     return _png_bytes(img)
+
+
+# Below this snapshot count, a real line has too few points to read as a
+# curve rather than noise — app/shorts.py falls back to render_share_card
+# instead of calling growth_chart_frames() at all. Tunable once real
+# production snapshot density (not this repo's sparse local seed data) is
+# visible.
+MIN_SNAPSHOTS_FOR_CHART = 4
+
+
+def growth_chart_frames(
+    snapshots: list[StatSnapshot], item: dict, n_frames: int = 22
+) -> list[bytes]:
+    """Animates a video's own real view-count history as a growing line,
+    ending on the same "X× baseline" payoff render_share_card shows
+    statically — app/shorts.py's replacement for that static card on the
+    Short's hero slide, when there's enough real history to animate (see
+    MIN_SNAPSHOTS_FOR_CHART). snapshots is that video's own StatSnapshot
+    rows, oldest first; values are normalized to their own min/max, not
+    compared across videos, so even a modest real climb reads as a
+    full-height line. The score number ticks up in sync with the line so
+    the animation reads as one continuous reveal even when the line
+    itself only has a few real points to work with."""
+    values = [s.view_count for s in snapshots]
+    lo, hi = min(values), max(values)
+    span = max(hi - lo, 1)  # guards a genuinely flat history — never divide by zero
+
+    niche_label = f"SECTOR // {item['niche'].upper()}"
+    title = _EMOJI_RE.sub("", _sanitize(item["title"])).strip()
+    channel = _EMOJI_RE.sub("", _sanitize(item["channel"])).strip()
+    final_score = item["score"]
+
+    pad = 80
+    chart_top, chart_bottom = 180, 560
+    chart_left, chart_right = pad, _CARD_SIZE - pad
+
+    label_font = _card_font("LiberationMono-Bold.ttf", 26)
+    score_font = _card_font("LiberationMono-Bold.ttf", 120)
+    title_font = _card_font("LiberationSans-Bold.ttf", 42)
+    channel_font = _card_font("LiberationSans-Regular.ttf", 30)
+
+    title_lines: list[str] | None = None
+    frames = []
+    for i in range(n_frames):
+        t = i / (n_frames - 1) if n_frames > 1 else 1.0
+        img, draw = _new_card()
+        _draw_corner_brackets(draw, pad)
+        draw.text((pad, pad + 20), niche_label, font=label_font, fill=(*_VIOLET, 255))
+
+        n_shown = max(2, round(t * (len(values) - 1)) + 1)
+        shown = values[:n_shown]
+        xs = [
+            chart_left + (chart_right - chart_left) * (j / (len(values) - 1))
+            for j in range(n_shown)
+        ]
+        ys = [chart_bottom - (chart_bottom - chart_top) * ((v - lo) / span) for v in shown]
+        points = list(zip(xs, ys, strict=True))
+
+        fill_poly = [(chart_left, chart_bottom), *points, (points[-1][0], chart_bottom)]
+        draw.polygon(fill_poly, fill=(*_CYAN, 28))
+        draw.line(points, fill=(*_CYAN, 255), width=6, joint="curve")
+        lx, ly = points[-1]
+        draw.ellipse([lx - 10, ly - 10, lx + 10, ly + 10], fill=(*_CYAN, 255))
+
+        score_now = 1 + t * (final_score - 1)
+        score_text = f"{score_now:.0f}×" if score_now >= 10 else f"{score_now:.1f}×"
+        score_y = chart_bottom + 30
+        for dx, dy, a in [(-3, 0, 20), (3, 0, 20), (0, -3, 20), (0, 3, 20)]:
+            draw.text(
+                (pad + dx, score_y + dy), score_text, font=score_font, fill=(*_CYAN, a)
+            )
+        draw.text((pad, score_y), score_text, font=score_font, fill=(*_CYAN, 255))
+
+        if title_lines is None:
+            title_lines = _wrap_lines(draw, title, title_font, _CARD_SIZE - pad * 2, max_lines=2)
+        y = score_y + 150
+        for line in title_lines:
+            draw.text((pad, y), line, font=title_font, fill=(*_TEXT, 255))
+            y += 50
+        draw.text((pad, y + 10), channel, font=channel_font, fill=(*_TEXT_DIM, 255))
+
+        _draw_footer(draw, pad)
+        frames.append(_png_bytes(img))
+    return frames
 
 
 def render_overview_card(items: list[dict]) -> bytes:
