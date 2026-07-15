@@ -58,7 +58,7 @@ SLIDE_PADDING = 0.6
 CHART_N_FRAMES = 22
 CHART_RAMP_SECONDS = 1.5
 
-MUSIC_VOLUME_DB = -18  # under the narration, present but not competing with it
+MUSIC_VOLUME_DB = -13  # under the narration, present but not competing with it
 
 
 class ShortsAssemblyError(Exception):
