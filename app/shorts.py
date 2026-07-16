@@ -16,7 +16,6 @@ available, or under a silent video when only music is configured; a
 Short with neither renders exactly as it did before either existed.
 """
 
-import asyncio
 import io
 import tempfile
 from datetime import UTC, datetime
@@ -27,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import music, narration
+from app.ffmpeg_utils import concat_list, probe_duration, run_ffmpeg
 from app.models import AppSettings, StatSnapshot
 from app.social import (
     _VOID,
@@ -87,34 +87,15 @@ def _render_slide_png(slide: dict, items_by_niche: dict, items: list[dict]) -> b
 
 
 async def _run_ffmpeg(*args: str, cwd: Path) -> None:
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-y", *args,
-        cwd=cwd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        raise ShortsAssemblyError(
-            f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')[-2000:]}"
-        )
+    await run_ffmpeg(*args, cwd=cwd, error_cls=ShortsAssemblyError)
 
 
 async def _probe_duration(path: Path) -> float:
-    proc = await asyncio.create_subprocess_exec(
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(path),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        raise ShortsAssemblyError(f"ffprobe failed: {stderr.decode(errors='replace')[-500:]}")
-    return float(stdout.decode().strip())
+    return await probe_duration(path, error_cls=ShortsAssemblyError)
 
 
 def _concat_list(lines: list[str]) -> str:
-    return "\n".join(lines)
+    return concat_list(lines)
 
 
 async def _hero_chart_frames(db: AsyncSession, item: dict) -> list[bytes] | None:

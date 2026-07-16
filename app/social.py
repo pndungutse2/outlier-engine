@@ -8,7 +8,8 @@ anything — this is raw material, generated on demand, not automation.
 import html
 import io
 import re
-from datetime import UTC, datetime
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import func, select
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.digest import MIN_VIEWS_TO_FEATURE, _niche_title
-from app.models import Channel, OutlierScore, StatSnapshot, Video
+from app.models import Channel, ChannelSnapshot, OutlierScore, StatSnapshot, Video
 
 LANDING_URL = "oie.onavani.com"
 
@@ -402,6 +403,223 @@ def growth_chart_frames(
             draw.text((pad, y), line, font=title_font, fill=(*_TEXT, 255))
             y += 50
         draw.text((pad, y + 10), channel, font=channel_font, fill=(*_TEXT_DIM, 255))
+
+        _draw_footer(draw, pad)
+        frames.append(_png_bytes(img))
+    return frames
+
+
+# Small, tracked channels genuinely outperforming their own subscriber
+# count — the long-form pipeline's (app/longform.py) "proof" beat.
+# Bounded to a plausible "small channel" range so this surfaces the
+# same *kind* of story the script describes (a small channel
+# outperforming its own audience), not an already-large channel that
+# happens to also clear the ratio.
+MIN_SUBS_FOR_QUALIFYING_EXAMPLE = 100
+MAX_SUBS_FOR_QUALIFYING_EXAMPLE = 50_000
+
+# The script's own framing claims "20x, 50x, sometimes 100x" — checked
+# against real production data before picking this default, and that
+# claim doesn't hold up against what's actually tracked right now: the
+# real maximum among small (100-50k sub) channels tops out around 9x,
+# not 20x+. A 20x floor would return zero real candidates and leave
+# this beat with nothing true to show. 5x is chosen to match what
+# genuinely exists in the data today — the rendered chart always shows
+# the real ratio found, never a hardcoded "20x," so the narration
+# should describe whatever real number this returns, not the script's
+# original claim, unless the tracked data changes.
+DEFAULT_MIN_RATIO = 5.0
+
+
+async def qualifying_outlier_examples(
+    db: AsyncSession, min_ratio: float = DEFAULT_MIN_RATIO, limit: int = 3
+) -> list[dict]:
+    """Real videos whose latest view count is at least min_ratio times
+    their own (small) channel's subscriber count. Returns the raw video/
+    channel/niche data — callers that need to present these
+    "anonymized," per the script's own framing, are responsible for
+    dropping the channel name/title before rendering; this function
+    doesn't scrub anything itself, since some callers may legitimately
+    want the real identity (e.g. an admin reviewing candidates)."""
+    latest_snap = (
+        select(StatSnapshot.video_id, StatSnapshot.view_count)
+        .distinct(StatSnapshot.video_id)
+        .order_by(StatSnapshot.video_id, StatSnapshot.captured_at.desc())
+        .subquery()
+    )
+    stmt = (
+        select(
+            Video.id.label("video_id"),
+            Video.title.label("title"),
+            Channel.id.label("channel_id"),
+            Channel.title.label("channel"),
+            Channel.niche.label("niche"),
+            Channel.subscriber_count.label("subscriber_count"),
+            latest_snap.c.view_count.label("view_count"),
+        )
+        .join(Channel, Channel.id == Video.channel_id)
+        .join(latest_snap, latest_snap.c.video_id == Video.id)
+        .where(
+            Channel.subscriber_count >= MIN_SUBS_FOR_QUALIFYING_EXAMPLE,
+            Channel.subscriber_count <= MAX_SUBS_FOR_QUALIFYING_EXAMPLE,
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+    candidates = []
+    for r in rows:
+        ratio = r.view_count / r.subscriber_count
+        if ratio >= min_ratio:
+            candidates.append(
+                {
+                    "video_id": r.video_id,
+                    "title": r.title,
+                    "channel_id": r.channel_id,
+                    "channel": r.channel,
+                    "niche": r.niche,
+                    "subscriber_count": r.subscriber_count,
+                    "view_count": r.view_count,
+                    "score": round(ratio, 1),  # matches growth_chart_frames's "item" shape
+                }
+            )
+    candidates.sort(key=lambda c: -c["score"])
+    return candidates[:limit]
+
+
+DECAY_RECENT_DAYS = 30
+DECAY_PRIOR_DAYS = 30
+
+
+async def decaying_generalist_example(db: AsyncSession) -> dict | None:
+    """A real tracked channel whose subscriber count is rising while its
+    average recent-video views are falling — the "mid-tier generalist"
+    contrast beat (app/longform.py). None if no currently-tracked
+    channel shows this real pattern over the DECAY_RECENT_DAYS/
+    DECAY_PRIOR_DAYS windows — callers must handle that gracefully, not
+    assume a decay example always exists."""
+    now = datetime.now(UTC)
+    recent_start = now - timedelta(days=DECAY_RECENT_DAYS)
+    prior_start = recent_start - timedelta(days=DECAY_PRIOR_DAYS)
+
+    snap_stmt = (
+        select(
+            ChannelSnapshot.channel_id,
+            ChannelSnapshot.captured_at,
+            ChannelSnapshot.subscriber_count,
+        )
+        .where(
+            ChannelSnapshot.captured_at >= prior_start,
+            ChannelSnapshot.subscriber_count.is_not(None),
+        )
+        .order_by(ChannelSnapshot.channel_id, ChannelSnapshot.captured_at)
+    )
+    subs_by_channel: dict[str, list[tuple[datetime, int]]] = defaultdict(list)
+    for channel_id, captured_at, subs in (await db.execute(snap_stmt)).all():
+        subs_by_channel[channel_id].append((captured_at, subs))
+
+    latest_snap = (
+        select(StatSnapshot.video_id, StatSnapshot.view_count)
+        .distinct(StatSnapshot.video_id)
+        .order_by(StatSnapshot.video_id, StatSnapshot.captured_at.desc())
+        .subquery()
+    )
+    view_stmt = (
+        select(Video.channel_id, Video.published_at, latest_snap.c.view_count)
+        .join(latest_snap, latest_snap.c.video_id == Video.id)
+        .where(Video.published_at >= prior_start)
+    )
+    views_by_channel: dict[str, list[tuple[datetime, int]]] = defaultdict(list)
+    for channel_id, published_at, view_count in (await db.execute(view_stmt)).all():
+        views_by_channel[channel_id].append((published_at, view_count))
+
+    best: dict | None = None
+    best_decline = 0.0
+    for channel_id, snaps in subs_by_channel.items():
+        if len(snaps) < 2:
+            continue
+        subs_recent = [s for t, s in snaps if t >= recent_start]
+        subs_prior = [s for t, s in snaps if t < recent_start]
+        if not subs_recent or not subs_prior:
+            continue
+        sub_growth = subs_recent[-1] - subs_prior[0]
+        if sub_growth <= 0:
+            continue  # not rising — not the contrast this beat needs
+
+        views = views_by_channel.get(channel_id, [])
+        views_recent = [v for t, v in views if t >= recent_start]
+        views_prior = [v for t, v in views if t < recent_start]
+        if len(views_recent) < 2 or len(views_prior) < 2:
+            continue
+        avg_recent = sum(views_recent) / len(views_recent)
+        avg_prior = sum(views_prior) / len(views_prior)
+        if avg_recent >= avg_prior:
+            continue  # views aren't actually falling — not this pattern
+
+        decline = (avg_prior - avg_recent) / avg_prior
+        if decline > best_decline:
+            channel = await db.get(Channel, channel_id)
+            best_decline = decline
+            best = {
+                "channel_id": channel_id,
+                "niche": channel.niche if channel else None,
+                "subscriber_count": subs_recent[-1],
+                "sub_growth": sub_growth,
+                "avg_views_recent": round(avg_recent),
+                "avg_views_prior": round(avg_prior),
+                "decline_pct": round(decline * 100, 1),
+                "trend": [round(v) for _, v in sorted(views, key=lambda x: x[0])],
+            }
+    return best
+
+
+def decay_chart_frames(trend: list[float], label: str, n_frames: int = 22) -> list[bytes]:
+    """Mirrors growth_chart_frames's animation mechanic (line grows/
+    reveals in sync with a ticking number) for a declining trend instead
+    of a rising one — the "mid-tier generalist" contrast beat. trend is
+    a real, already-time-ordered sequence of average views per video;
+    values are normalized to their own min/max, same reasoning as
+    growth_chart_frames (a real decline should read as a full-height
+    drop regardless of the channel's absolute scale)."""
+    lo, hi = min(trend), max(trend)
+    span = max(hi - lo, 1)
+
+    pad = 80
+    chart_top, chart_bottom = 180, 560
+    chart_left, chart_right = pad, _CARD_SIZE - pad
+
+    label_font = _card_font("LiberationMono-Bold.ttf", 26)
+    value_font = _card_font("LiberationMono-Bold.ttf", 90)
+    sub_font = _card_font("LiberationSans-Regular.ttf", 30)
+
+    frames = []
+    for i in range(n_frames):
+        t = i / (n_frames - 1) if n_frames > 1 else 1.0
+        img, draw = _new_card()
+        _draw_corner_brackets(draw, pad)
+        draw.text((pad, pad + 20), label.upper(), font=label_font, fill=(*_VIOLET, 255))
+
+        n_shown = max(2, round(t * (len(trend) - 1)) + 1)
+        shown = trend[:n_shown]
+        xs = [
+            chart_left + (chart_right - chart_left) * (j / (len(trend) - 1))
+            for j in range(n_shown)
+        ]
+        ys = [chart_bottom - (chart_bottom - chart_top) * ((v - lo) / span) for v in shown]
+        points = list(zip(xs, ys, strict=True))
+
+        fill_poly = [(chart_left, chart_bottom), *points, (points[-1][0], chart_bottom)]
+        draw.polygon(fill_poly, fill=(*_CYAN, 28))
+        draw.line(points, fill=(*_CYAN, 255), width=6, joint="curve")
+        lx, ly = points[-1]
+        draw.ellipse([lx - 10, ly - 10, lx + 10, ly + 10], fill=(*_CYAN, 255))
+
+        value_now = trend[0] + t * (trend[-1] - trend[0])
+        draw.text(
+            (pad, chart_bottom + 30), f"{value_now:,.0f}", font=value_font, fill=(*_CYAN, 255)
+        )
+        draw.text(
+            (pad, chart_bottom + 140), "AVG VIEWS PER VIDEO", font=sub_font,
+            fill=(*_TEXT_DIM, 255),
+        )
 
         _draw_footer(draw, pad)
         frames.append(_png_bytes(img))

@@ -42,6 +42,7 @@ RUN uv sync --no-dev --no-install-project || uv sync --no-dev --no-install-proje
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini seeds.yaml ./
+COPY scripts ./scripts
 
 # Run as a non-root user — everything above (apt-get, the Deno install,
 # uv sync) needs root, but the actual running process doesn't. Create the

@@ -1,0 +1,173 @@
+# "Fewer Followers Is the New Power Move" — seed script for
+# app/longform.py, hand-translated from the original prose script.
+#
+# Translation notes (read before editing):
+# - `narration` is what actually gets spoken (OpenAI TTS) — only text
+#   meant to be read aloud, not stage directions like "[VISUAL: ...]"
+#   or production notes ("Show 2-3 anonymized outlier cases...").
+# - Section 3's two chart_real_outlier beats and Section 3's
+#   chart_decay_curve beat use {placeholders} filled in with REAL
+#   data at render time (app/longform.py's _fetch_data_context) — the
+#   narration describes whatever real numbers are actually found, not
+#   the original script's "20x, 50x, sometimes 100x" claim, which
+#   didn't hold up against real production data when checked (real
+#   max for small tracked channels was ~9x at authoring time). If the
+#   tracked data changes, these numbers change with it automatically —
+#   don't hardcode a bigger number here to match the original framing.
+# - Section 4 and the CTA had no [VISUAL:] cue in the original script;
+#   the visual choices there are editorial judgment calls, not a
+#   literal translation — worth reviewing/adjusting.
+
+title: "Fewer Followers Is the New Power Move — Why AI Rewards Going Small"
+description: >
+  I run an analytics engine that tracks thousands of YouTube channels
+  across fifteen niches — and the data says the smartest growth move
+  in 2026 isn't chasing subscribers, it's getting specific. Real,
+  anonymized examples from the tracker, no fluff.
+
+sections:
+  # ---------- Cold open (0:00-0:25) ----------
+  - narration: >
+      What if I told you that having fewer followers is the new secret
+      to ultimate influence in 2026? While everyone's chasing a million
+      subscribers, the algorithm quietly changed the rules — and the
+      creators winning right now are the ones you've never heard of. AI
+      has empowered niche creators to outpace generalists, and the
+      broad-appeal channel is dying a quiet death. I run an analytics
+      engine that tracks thousands of channels across fifteen niches,
+      and I'm going to show you exactly what the data says — and why
+      the smartest move you can make this year is to get smaller.
+    visual:
+      type: dashboard_summary
+      stats: {niches: 15, channels: 380, videos: 19996}
+
+  # ---------- Section 1: "The Middle Is Collapsing" (0:25-2:00) ----------
+  - narration: >
+      The mega-creators aren't dying — they're insulated. That's brand
+      gravity, and you can't copy it. The channels actually in trouble
+      are the mid-tier generalists: a hundred thousand to a million
+      subscribers, covering tech, or lifestyle, or gaming broadly.
+      Their views-per-subscriber ratio has been decaying for two years.
+      Meanwhile, channels with a few thousand subscribers in
+      hyper-specific niches are posting videos that outperform their
+      sub count many times over. The question isn't "how do I get big?"
+      anymore. It's "how do I get specific?"
+    visual:
+      type: diagram_three_tier
+      tiers:
+        - {label: "Mega", sublabel: "Insulated — brand gravity, not algorithm-dependent", highlight: false}
+        - {label: "Middle", sublabel: "Collapsing — broad generalist, decaying views/sub ratio", highlight: false}
+        - {label: "Micro-niche", sublabel: "Growing — real, tracked channels outperforming their own subscriber base", highlight: true}
+
+  - narration: >
+      And the reason this happened comes down to one change AI made to
+      how YouTube decides what you watch — I'll show you in a second.
+    visual:
+      type: quote_card
+      eyebrow: "Coming up"
+      text: "One change AI made to how YouTube decides what you watch."
+
+  # ---------- Section 2: "What AI Actually Changed" (2:00-4:30) ----------
+  - narration: >
+      The algorithm moved from a social graph to an interest graph. It
+      no longer asks "who do you follow?" It asks "what is this video
+      about, and who on Earth would watch it to the end?" A video that
+      forty thousand obsessed people watch to eighty percent completion
+      beats a video that four hundred thousand casual people abandon at
+      twenty percent. And AI lowered the production floor for niche
+      creators — research, scripting, and editing assistance mean a
+      solo creator can now produce specialist-grade content that used
+      to require a whole team. Broad appeal used to be a moat. Now it's
+      a liability — because "a little interesting to everyone" loses to
+      "unmissable for someone" every single time.
+    visual:
+      type: diagram_comparison
+      left_label: "Old model"
+      left_desc: "Subscriber funnel — who do you follow?"
+      right_label: "New model"
+      right_desc: "Topic to audience match — what is this about, who watches to the end?"
+
+  # ---------- Section 3: "The Proof" (4:30-6:30) — real, live data ----------
+  - narration: >
+      Here's a real, anonymized example straight from the tracking
+      engine: a channel in {niche} with about {subscriber_count:,}
+      subscribers just pulled in {view_count:,} views on one video —
+      about {score:.0f} times its own subscriber base. That's the
+      outlier signature: a flat baseline, then a real, sustained
+      climb — not a fluke, and not luck.
+    visual:
+      type: chart_real_outlier
+      index: 0
+
+  - narration: >
+      And it's not a one-off. Here's a second example: a channel in
+      {niche} with roughly {subscriber_count:,} subscribers, at
+      {view_count:,} views on its latest breakout — {score:.0f} times
+      what its own subscriber count would predict.
+    visual:
+      type: chart_real_outlier
+      index: 1
+
+  - narration: >
+      Now contrast that with a real mid-tier generalist channel actually
+      being tracked right now: subscriber count still rising, but
+      average views per video down {decline_pct:.0f} percent over the
+      last month. Growing on paper. Shrinking in the numbers that
+      actually matter.
+    visual:
+      type: chart_decay_curve
+
+  - narration: >
+      This isn't a fluke, and it isn't luck. It's a repeatable
+      signature — and once you know what it looks like, you can hunt
+      for it. So if the data's this clear, what do you actually do
+      about it? There are three moves, and the third one is the one
+      almost nobody makes.
+    visual:
+      type: quote_card
+      eyebrow: "The pattern"
+      text: "A repeatable signature — once you know what it looks like, you can hunt for it."
+
+  # ---------- Section 4: "The Micro-Dominance Playbook" (6:30-9:00) ----------
+  - narration: >
+      Move one: niche down past comfort. Not "fitness" to "kettlebell
+      training," but "kettlebell training for desk workers over forty
+      with lower-back issues." If the niche feels too small to sustain
+      a channel, you're finally specific enough for the algorithm to
+      match you perfectly. Move two: study the outliers in your niche,
+      not the celebrities. The mega-creator's strategy is irrelevant to
+      you — different physics. Find the small channel whose last video
+      way outperformed its size, and reverse-engineer why the algorithm
+      chose it.
+    visual:
+      type: quote_card
+      eyebrow: "The playbook"
+      text: "Niche down past comfort. Study the outliers in your niche, not the celebrities."
+
+  - narration: >
+      Move three, and the one nobody makes: trade reach for depth
+      deliberately. Kill your broadest-performing content category on
+      purpose. It feels like shrinking. But every broad video you post
+      dilutes the algorithm's understanding of who your channel is for.
+      Fragmented communities aren't a consolation prize. They're where
+      the loyalty, the conversion rates, and the real leverage live
+      now. Ten thousand true specialists beat a million tourists.
+    visual:
+      type: quote_card
+      eyebrow: "The move nobody makes"
+      text: "Ten thousand true specialists beat a million tourists."
+
+  # ---------- CTA (9:00-9:45) ----------
+  - narration: >
+      Everything I showed you today came out of a system I built called
+      the Outlier Intelligence Engine — it tracks these breakout
+      signatures across fifteen niches so you can see where the
+      algorithm is placing its bets before the niche gets crowded. Link
+      below if you want the State of the Niche report for your
+      category. And if this reframed how you think about growing — get
+      specific in the comments: tell me the narrowest version of your
+      niche you can imagine. I'll tell you if the data says it's
+      viable.
+    visual:
+      type: dashboard_summary
+      stats: {niches: 15, channels: 380, videos: 19996}

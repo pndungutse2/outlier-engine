@@ -9,6 +9,7 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -27,6 +28,12 @@ from app.discovery import discover_breakout_videos, discover_channels
 from app.explain import backfill_explanations
 from app.ingest import channel_values
 from app.instagram import InstagramNotConfigured, InstagramPublishError, publish_carousel
+from app.longform import (
+    LongformAssemblyError,
+    LongformDataUnavailable,
+    LongformNarrationRequired,
+    render_longform_video,
+)
 from app.models import (
     AppSettings,
     Channel,
@@ -53,7 +60,12 @@ from app.subscribers import list_subscribers
 from app.transcribe import backfill_transcripts
 from app.video_download import download_video
 from app.youtube import YouTubeClient
-from app.youtube_upload import YouTubeNotConfigured, YouTubeUploadError, is_configured
+from app.youtube_upload import (
+    YouTubeNotConfigured,
+    YouTubeUploadError,
+    is_configured,
+    upload_short,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -470,6 +482,65 @@ async def social_caption_post_short(db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "no current outliers to post") from None
     except ShortsAssemblyError as e:
         raise HTTPException(500, f"video assembly failed: {e}") from None
+    except YouTubeNotConfigured as e:
+        raise HTTPException(503, str(e)) from None
+    except YouTubeUploadError as e:
+        raise HTTPException(502, f"YouTube upload failed: {e}") from None
+    return {"ok": True, **result}
+
+
+_LONGFORM_SEED_SCRIPT = Path("scripts/longform/fewer-followers.yaml")
+
+
+def _load_longform_script() -> dict:
+    return yaml.safe_load(_LONGFORM_SEED_SCRIPT.read_text(encoding="utf-8"))
+
+
+@router.get("/longform/preview.mp4")
+async def longform_preview(db: AsyncSession = Depends(get_db)):
+    """The exact video POST /longform/post would upload — same
+    no-YouTube-call preview pattern as the Shorts preview. A 9-11 minute
+    video is a much bigger commitment than a Short; always watch this
+    before ever calling post."""
+    script = _load_longform_script()
+    try:
+        video_bytes = await render_longform_video(db, script)
+    except LongformNarrationRequired as e:
+        raise HTTPException(503, str(e)) from None
+    except LongformDataUnavailable as e:
+        raise HTTPException(503, str(e)) from None
+    except LongformAssemblyError as e:
+        raise HTTPException(500, f"video assembly failed: {e}") from None
+    return Response(
+        content=video_bytes,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'inline; filename="longform-preview.mp4"'},
+    )
+
+
+@router.post("/longform/post")
+async def longform_post(db: AsyncSession = Depends(get_db)):
+    """Uploads the seed long-form script to YouTube. Manual-only, no
+    scheduler entry — unlike Shorts, this should never auto-post; a
+    9-11 minute video is a real production, always review the preview
+    first."""
+    if not is_configured():
+        raise HTTPException(
+            503,
+            "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
+            "YOUTUBE_OAUTH_REFRESH_TOKEN must all be set",
+        )
+    script = _load_longform_script()
+    try:
+        video_bytes = await render_longform_video(db, script)
+    except LongformNarrationRequired as e:
+        raise HTTPException(503, str(e)) from None
+    except LongformDataUnavailable as e:
+        raise HTTPException(503, str(e)) from None
+    except LongformAssemblyError as e:
+        raise HTTPException(500, f"video assembly failed: {e}") from None
+    try:
+        result = await upload_short(video_bytes, script["title"], script.get("description", ""))
     except YouTubeNotConfigured as e:
         raise HTTPException(503, str(e)) from None
     except YouTubeUploadError as e:
