@@ -560,3 +560,19 @@ class WatchlistEntry(Base):
     __table_args__ = (
         Index("ix_watchlist_entries_sub_channel", "subscriber_id", "channel_id", unique=True),
     )
+
+
+class LongformScript(Base):
+    """Singleton row (id=1) holding an operator-edited override of the
+    long-form video script (app/longform.py, normally seeded from
+    scripts/longform/*.yaml). Stored in Postgres, not written back to the
+    container filesystem, since Railway's filesystem is ephemeral and a
+    file edit would vanish on the next deploy. yaml_text is None until an
+    operator saves an edit through /admin/longform — None means "use the
+    seed file as-is."""
+
+    __tablename__ = "longform_scripts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    yaml_text: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -74,6 +74,88 @@ class LongformDataUnavailable(Exception):
     loudly rather than silently faking it."""
 
 
+# Field requirements per visual type — the single source of truth for
+# both _render_visual's dispatch and validate_script's pre-flight check,
+# so a bad edit through the /admin/longform editor is caught immediately
+# (400 with a clear message) instead of an hour into a real render.
+_VISUAL_REQUIRED_FIELDS = {
+    "quote_card": ["text"],
+    "diagram_three_tier": ["tiers"],
+    "diagram_comparison": ["left_label", "left_desc", "right_label", "right_desc"],
+    "dashboard_summary": [],
+    "chart_real_outlier": ["index"],
+    "chart_decay_curve": [],
+}
+
+# Placeholders available in narration text, per visual type — matches
+# the real dict keys qualifying_outlier_examples/decaying_generalist_
+# example return (see app/social.py). Only these two visual types get
+# their narration through str.format(); any other type's narration is
+# spoken verbatim, so a stray "{" there is almost always a typo, not an
+# intentional placeholder.
+_OUTLIER_PLACEHOLDER_KEYS = {
+    "video_id", "title", "channel_id", "channel", "niche", "subscriber_count",
+    "view_count", "score",
+}
+_DECAY_PLACEHOLDER_KEYS = {
+    "channel_id", "niche", "subscriber_count", "sub_growth", "avg_views_recent",
+    "avg_views_prior", "decline_pct", "trend",
+}
+
+
+def validate_script(script: dict) -> None:
+    """Raises ValueError with a specific, section-numbered message on the
+    first problem found — used both by the /admin/longform script editor
+    (so a bad save is rejected immediately) and defensively before any
+    render. Doesn't hit the database or make any real check that data
+    exists (that's LongformDataUnavailable's job, at render time) — this
+    only checks the script is internally well-formed."""
+    if not isinstance(script, dict):
+        raise ValueError("script must be a YAML mapping (title/description/sections)")
+    sections = script.get("sections")
+    if not isinstance(sections, list) or not sections:
+        raise ValueError("script must have a non-empty 'sections' list")
+
+    for i, section in enumerate(sections):
+        where = f"section {i + 1}"
+        if not isinstance(section, dict):
+            raise ValueError(f"{where}: must be a mapping with narration/visual")
+        narration_text = section.get("narration")
+        if not isinstance(narration_text, str) or not narration_text.strip():
+            raise ValueError(f"{where}: 'narration' must be non-empty text")
+        visual = section.get("visual")
+        if not isinstance(visual, dict) or "type" not in visual:
+            raise ValueError(f"{where}: 'visual' must be a mapping with a 'type'")
+        kind = visual["type"]
+        if kind not in _VISUAL_REQUIRED_FIELDS:
+            known = ", ".join(sorted(_VISUAL_REQUIRED_FIELDS))
+            raise ValueError(f"{where}: unknown visual type {kind!r} — known types: {known}")
+        for field in _VISUAL_REQUIRED_FIELDS[kind]:
+            if field not in visual:
+                raise ValueError(f"{where}: visual type {kind!r} requires '{field}'")
+        if kind == "diagram_three_tier" and len(visual.get("tiers") or []) != 3:
+            raise ValueError(f"{where}: diagram_three_tier needs exactly 3 'tiers'")
+        if kind == "chart_real_outlier" and not isinstance(visual.get("index"), int):
+            raise ValueError(f"{where}: chart_real_outlier's 'index' must be an integer")
+
+        placeholder_keys = (
+            _OUTLIER_PLACEHOLDER_KEYS if kind == "chart_real_outlier"
+            else _DECAY_PLACEHOLDER_KEYS if kind == "chart_decay_curve"
+            else None
+        )
+        if placeholder_keys is not None:
+            dummy = dict.fromkeys(placeholder_keys, 0)
+            try:
+                narration_text.format(**dummy)
+            except KeyError as e:
+                raise ValueError(f"{where}: narration uses unknown placeholder {{{e}}}") from e
+        elif "{" in narration_text:
+            raise ValueError(
+                f"{where}: visual type {kind!r} doesn't fill in {{placeholders}} — "
+                "narration will be spoken literally, including the braces"
+            )
+
+
 def _pillarbox(png_bytes: bytes) -> Image.Image:
     """Centers a square 1080x1080 card (growth_chart_frames/
     decay_chart_frames, both built for Shorts) into the 1920x1080
@@ -190,6 +272,7 @@ async def render_longform_video(db: AsyncSession, script: dict) -> bytes:
     up skipped, since a video with nothing in it is a real failure."""
     if not narration.is_configured():
         raise LongformNarrationRequired("OPENAI_API_KEY must be set to render long-form video")
+    validate_script(script)
 
     ctx = await _fetch_data_context(db)
 
@@ -322,6 +405,15 @@ def render_longform_page(script: dict) -> str:
   .script-card .desc {{ font-size: 13.5px; color: var(--text-dim); line-height: 1.6; }}
   .script-card .meta {{ font-size: 12px; color: var(--text-dim); font-family: var(--mono);
     margin-top: 10px; }}
+  #script-override-badge {{ color: var(--cyan); }}
+  .editor-row {{ margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }}
+  #script-editor {{ width: 100%; box-sizing: border-box; min-height: 320px;
+    font: 12.5px/1.6 var(--mono); color: var(--text); background: var(--panel);
+    padding: 14px; border-radius: 10px; border: 1px solid var(--border-strong);
+    resize: vertical; margin-top: 10px; }}
+  .reset-btn {{ background: transparent; border: 1px solid var(--border-strong);
+    color: var(--text); }}
+  .reset-btn:hover {{ filter: brightness(1.3); }}
   button, .dl-btn {{ display: inline-block; margin-top: 10px; background: var(--cyan);
     color: #02131a; border: none; font-weight: 700; font-size: 13px; padding: 10px 18px;
     border-radius: 7px; cursor: pointer; text-decoration: none; }}
@@ -355,7 +447,20 @@ def render_longform_page(script: dict) -> str:
     <div class="script-card">
       <h2>{title}</h2>
       <div class="desc">{description}</div>
-      <div class="meta">{n_sections} sections</div>
+      <div class="meta">{n_sections} sections<span id="script-override-badge"></span></div>
+    </div>
+
+    <div class="editor-row">
+      <div class="sub">Script (YAML) — edit and save to change the video, no redeploy needed.
+        Saved edits persist in the database (survive redeploys); resetting reverts to the
+        file baked into the deploy.</div>
+      <textarea id="script-editor" spellcheck="false"></textarea>
+      <div>
+        <button id="save-script-btn" type="button" onclick="saveScript()">Save script</button>
+        <button id="reset-script-btn" class="reset-btn" type="button" onclick="resetScript()">
+          Reset to default</button>
+        <span id="script-status" class="post-status"></span>
+      </div>
     </div>
 
     <div class="post-row">
@@ -376,6 +481,66 @@ def render_longform_page(script: dict) -> str:
     </div>
   </div>
 <script>
+async function loadScript() {{
+  const status = document.getElementById("script-status");
+  try {{
+    const r = await fetch("/admin/longform/script");
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    document.getElementById("script-editor").value = body.yaml;
+    document.getElementById("script-override-badge").textContent =
+      body.is_default ? "" : " · edited";
+  }} catch (e) {{
+    status.textContent = "Failed to load script: " + e.message;
+    status.className = "post-status bad";
+  }}
+}}
+loadScript();
+
+async function saveScript() {{
+  const btn = document.getElementById("save-script-btn");
+  const status = document.getElementById("script-status");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Saving…";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const yamlText = document.getElementById("script-editor").value;
+    const r = await fetch("/admin/longform/script", {{
+      method: "PUT",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{ yaml: yamlText }}),
+    }});
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    status.textContent = "Saved — reload the video preview to hear/see the change.";
+    status.className = "post-status ok";
+    document.getElementById("script-override-badge").textContent = " · edited";
+  }} catch (e) {{
+    status.textContent = "Not saved: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+
+async function resetScript() {{
+  if (!confirm("Discard the saved edit and revert to the original script file?")) return;
+  const status = document.getElementById("script-status");
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/longform/script/reset", {{ method: "POST" }});
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    document.getElementById("script-editor").value = body.yaml;
+    document.getElementById("script-override-badge").textContent = "";
+    status.textContent = "Reverted to default.";
+    status.className = "post-status ok";
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }}
+}}
+
 async function loadVideoPreview() {{
   const btn = document.getElementById("preview-video-btn");
   const status = document.getElementById("preview-video-status");

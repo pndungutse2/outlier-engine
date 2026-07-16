@@ -34,6 +34,7 @@ from app.longform import (
     LongformNarrationRequired,
     render_longform_page,
     render_longform_video,
+    validate_script,
 )
 from app.models import (
     AppSettings,
@@ -41,6 +42,7 @@ from app.models import (
     DiscoveredVideo,
     ExplainerInterest,
     Explanation,
+    LongformScript,
     Niche,
     Subscriber,
     Transcript,
@@ -493,16 +495,85 @@ async def social_caption_post_short(db: AsyncSession = Depends(get_db)):
 _LONGFORM_SEED_SCRIPT = Path("scripts/longform/fewer-followers.yaml")
 
 
-def _load_longform_script() -> dict:
-    return yaml.safe_load(_LONGFORM_SEED_SCRIPT.read_text(encoding="utf-8"))
+def _longform_seed_yaml_text() -> str:
+    return _LONGFORM_SEED_SCRIPT.read_text(encoding="utf-8")
+
+
+async def _get_longform_script_row(db: AsyncSession) -> LongformScript:
+    row = await db.get(LongformScript, 1)
+    if row is None:
+        row = LongformScript(id=1, yaml_text=None)
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+    return row
+
+
+async def _load_longform_yaml_text(db: AsyncSession) -> str:
+    """The operator-edited override (Postgres, survives redeploys) if one
+    has been saved through /admin/longform, otherwise the seed file baked
+    into the image."""
+    row = await _get_longform_script_row(db)
+    return row.yaml_text if row.yaml_text is not None else _longform_seed_yaml_text()
+
+
+async def _load_longform_script(db: AsyncSession) -> dict:
+    return yaml.safe_load(await _load_longform_yaml_text(db))
+
+
+class LongformScriptIn(BaseModel):
+    yaml: str
+
+
+@router.get("/longform/script")
+async def longform_script_get(db: AsyncSession = Depends(get_db)):
+    """Raw YAML text for the /admin/longform editor — the saved override
+    if one exists, otherwise the seed file, so the editor always starts
+    from what would actually render right now."""
+    row = await _get_longform_script_row(db)
+    is_default = row.yaml_text is None
+    return {
+        "yaml": row.yaml_text if not is_default else _longform_seed_yaml_text(),
+        "is_default": is_default,
+    }
+
+
+@router.put("/longform/script")
+async def longform_script_put(body: LongformScriptIn, db: AsyncSession = Depends(get_db)):
+    """Validates and saves an edited script. Rejects anything
+    validate_script objects to (unknown visual type, missing field, a
+    placeholder a real render would KeyError on) before it's ever saved,
+    since the alternative is finding out an hour into a real TTS render."""
+    try:
+        parsed = yaml.safe_load(body.yaml)
+        validate_script(parsed)
+    except yaml.YAMLError as e:
+        raise HTTPException(400, f"invalid YAML: {e}") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    row = await _get_longform_script_row(db)
+    row.yaml_text = body.yaml
+    row.updated_at = datetime.now(UTC)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/longform/script/reset")
+async def longform_script_reset(db: AsyncSession = Depends(get_db)):
+    """Clears the saved override, reverting to the seed file."""
+    row = await _get_longform_script_row(db)
+    row.yaml_text = None
+    row.updated_at = datetime.now(UTC)
+    await db.commit()
+    return {"ok": True, "yaml": _longform_seed_yaml_text()}
 
 
 @router.get("/longform", response_class=HTMLResponse)
-async def longform_page():
-    """The navigable admin page for this pipeline — preview/post buttons,
-    same shape as /admin/social-caption. Linked from /settings so it
-    never has to be typed by hand."""
-    return render_longform_page(_load_longform_script())
+async def longform_page(db: AsyncSession = Depends(get_db)):
+    """The navigable admin page for this pipeline — script editor plus
+    preview/post buttons, same shape as /admin/social-caption. Linked
+    from /settings so it never has to be typed by hand."""
+    return render_longform_page(await _load_longform_script(db))
 
 
 @router.get("/longform/preview.mp4")
@@ -511,11 +582,13 @@ async def longform_preview(db: AsyncSession = Depends(get_db)):
     no-YouTube-call preview pattern as the Shorts preview. A 9-11 minute
     video is a much bigger commitment than a Short; always watch this
     before ever calling post."""
-    script = _load_longform_script()
+    script = await _load_longform_script(db)
     try:
         video_bytes = await render_longform_video(db, script)
     except LongformNarrationRequired as e:
         raise HTTPException(503, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, f"invalid script: {e}") from None
     except LongformDataUnavailable as e:
         raise HTTPException(503, str(e)) from None
     except LongformAssemblyError as e:
@@ -539,11 +612,13 @@ async def longform_post(db: AsyncSession = Depends(get_db)):
             "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
             "YOUTUBE_OAUTH_REFRESH_TOKEN must all be set",
         )
-    script = _load_longform_script()
+    script = await _load_longform_script(db)
     try:
         video_bytes = await render_longform_video(db, script)
     except LongformNarrationRequired as e:
         raise HTTPException(503, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(400, f"invalid script: {e}") from None
     except LongformDataUnavailable as e:
         raise HTTPException(503, str(e)) from None
     except LongformAssemblyError as e:
