@@ -32,6 +32,7 @@ from app.longform import (
     LongformAssemblyError,
     LongformDataUnavailable,
     LongformNarrationRequired,
+    render_longform_page,
     render_longform_video,
 )
 from app.models import (
@@ -494,6 +495,14 @@ _LONGFORM_SEED_SCRIPT = Path("scripts/longform/fewer-followers.yaml")
 
 def _load_longform_script() -> dict:
     return yaml.safe_load(_LONGFORM_SEED_SCRIPT.read_text(encoding="utf-8"))
+
+
+@router.get("/longform", response_class=HTMLResponse)
+async def longform_page():
+    """The navigable admin page for this pipeline — preview/post buttons,
+    same shape as /admin/social-caption. Linked from /settings so it
+    never has to be typed by hand."""
+    return render_longform_page(_load_longform_script())
 
 
 @router.get("/longform/preview.mp4")

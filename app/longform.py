@@ -21,6 +21,7 @@ different pacing job than a 20-second Short, and no script written so
 far calls for a bed under the whole thing.
 """
 
+import html
 import io
 import tempfile
 from pathlib import Path
@@ -179,7 +180,14 @@ async def render_longform_video(db: AsyncSession, script: dict) -> bytes:
     section's visual, synthesizes its narration (a template filled with
     real fetched data for the two live-data visual types), sizes the
     section to the narration length, and assembles via the same ffmpeg
-    concat-demuxer approach app/shorts.py already uses."""
+    concat-demuxer approach app/shorts.py already uses.
+
+    A section whose visual needs a real qualifying example that doesn't
+    currently exist (LongformDataUnavailable) is skipped entirely rather
+    than failing the whole render — e.g. chart_decay_curve needs 60 days
+    of channel_snapshots history that may not have accumulated yet. The
+    rest of the video still renders; only raises if every section ends
+    up skipped, since a video with nothing in it is a real failure."""
     if not narration.is_configured():
         raise LongformNarrationRequired("OPENAI_API_KEY must be set to render long-form video")
 
@@ -190,10 +198,15 @@ async def render_longform_video(db: AsyncSession, script: dict) -> bytes:
         video_lines: list[str] = []
         audio_lines: list[str] = []
         frame_idx = 0
+        rendered_sections = 0
 
         for i, section in enumerate(script["sections"]):
             visual = section["visual"]
-            frames = _render_visual(visual, ctx)
+            try:
+                frames = _render_visual(visual, ctx)
+            except LongformDataUnavailable:
+                continue
+            rendered_sections += 1
             is_chart = visual["type"] in ("chart_real_outlier", "chart_decay_curve")
             decode = _pillarbox if is_chart else _native
 
@@ -236,6 +249,12 @@ async def render_longform_video(db: AsyncSession, script: dict) -> bytes:
                     video_lines += [f"file '{fp.name}'", f"duration {per_frame:.3f}"]
                 video_lines += [f"file '{frame_paths[-1].name}'", f"duration {hold_dur:.3f}"]
 
+        if rendered_sections == 0:
+            raise LongformDataUnavailable(
+                "no section could be rendered — every visual needed real data "
+                "that isn't currently available"
+            )
+
         video_list_path = tmp_path / "frames.txt"
         video_list_path.write_text(concat_list(video_lines))
         silent_path = tmp_path / "silent.mp4"
@@ -265,3 +284,147 @@ async def render_longform_video(db: AsyncSession, script: dict) -> bytes:
             cwd=tmp_path, error_cls=LongformAssemblyError,
         )
         return final_path.read_bytes()
+
+
+def render_longform_page(script: dict) -> str:
+    """Admin-only utility page — same manual "load preview, actually watch
+    it, then post" shape as app/social.py's render_social_caption_page,
+    for a video that's a much bigger commitment than a Short."""
+    title = html.escape(script.get("title", "Untitled"))
+    description = html.escape(script.get("description", "").strip())
+    n_sections = len(script.get("sections", []))
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Long-form video generator | Outlier Intelligence Engine admin</title>
+<style>
+  :root {{
+    --void: #05070d; --panel: #0e1424; --text: #e8ecf7; --text-dim: #8792ab;
+    --border: rgba(140,160,220,0.14); --border-strong: rgba(140,160,220,0.28);
+    --cyan: #4ee1ff; --cyan-dim: rgba(78,225,255,0.35);
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+  }}
+  * {{ box-sizing: border-box; }}
+  [hidden] {{ display: none !important; }}
+  body {{ margin: 0; background: var(--void); color: var(--text);
+    font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; }}
+  .wrap {{ max-width: 720px; margin: 0 auto; padding: 32px 20px 60px; }}
+  h1 {{ font-size: 15px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase;
+    margin: 0 0 4px; }}
+  .sub {{ font-size: 13px; color: var(--text-dim); margin-bottom: 4px; }}
+  .note {{ font-size: 13px; color: var(--text-dim); line-height: 1.6; margin: 18px 0; }}
+  .script-card {{ background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: 10px; padding: 16px 18px; margin-top: 18px; }}
+  .script-card h2 {{ font-size: 15px; margin: 0 0 6px; }}
+  .script-card .desc {{ font-size: 13.5px; color: var(--text-dim); line-height: 1.6; }}
+  .script-card .meta {{ font-size: 12px; color: var(--text-dim); font-family: var(--mono);
+    margin-top: 10px; }}
+  button, .dl-btn {{ display: inline-block; margin-top: 10px; background: var(--cyan);
+    color: #02131a; border: none; font-weight: 700; font-size: 13px; padding: 10px 18px;
+    border-radius: 7px; cursor: pointer; text-decoration: none; }}
+  button:hover, .dl-btn:hover {{ filter: brightness(1.08); }}
+  .post-row {{ margin-top: 12px; }}
+  .post-row:first-of-type {{ margin-top: 24px; padding-top: 20px;
+    border-top: 1px solid var(--border); }}
+  .post-btn {{ background: transparent; border: 1px solid #ff6473; color: #ff6473; }}
+  .post-btn:hover {{ background: #ff6473; color: var(--void); filter: none; }}
+  .post-status {{ margin-left: 10px; font-size: 13px; }}
+  .post-status.ok {{ color: #39ff88; }}
+  .post-status.bad {{ color: #ff6473; }}
+  #video-preview-wrap {{ margin-top: 12px; display: flex; flex-direction: column;
+    align-items: flex-start; gap: 10px; }}
+  #video-preview {{ width: 360px; border-radius: 10px; border: 1px solid var(--border-strong);
+    background: var(--void); }}
+  a {{ color: var(--cyan); }}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Long-form video generator</h1>
+    <div class="sub">Script-driven, real TTS narration + real tracked-data charts.
+      A much bigger commitment than a Short — always watch the preview first.</div>
+    <p class="note">No scheduler, no automated posting. Rendering takes a few
+      minutes (one TTS call + chart render per section, then an ffmpeg encode).
+      A section whose chart needs real data that isn't available yet (e.g. not
+      enough channel-history to show a declining trend) is silently skipped
+      rather than faked — the rest of the video still renders.</p>
+
+    <div class="script-card">
+      <h2>{title}</h2>
+      <div class="desc">{description}</div>
+      <div class="meta">{n_sections} sections</div>
+    </div>
+
+    <div class="post-row">
+      <button id="preview-video-btn" type="button" onclick="loadVideoPreview()">
+        Load video preview</button>
+      <span id="preview-video-status" class="post-status"></span>
+      <div id="video-preview-wrap" hidden>
+        <video id="video-preview" controls playsinline></video>
+        <a id="video-download" class="dl-btn" download="longform-preview.mp4">
+          Download video</a>
+      </div>
+    </div>
+
+    <div class="post-row">
+      <button id="post-btn" class="post-btn" type="button" onclick="postToYouTube()">
+        Post to YouTube</button>
+      <span id="post-status" class="post-status"></span>
+    </div>
+  </div>
+<script>
+async function loadVideoPreview() {{
+  const btn = document.getElementById("preview-video-btn");
+  const status = document.getElementById("preview-video-status");
+  const wrap = document.getElementById("video-preview-wrap");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Rendering… (a few minutes)";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/longform/preview.mp4");
+    if (!r.ok) {{
+      const body = await r.json().catch(() => ({{}}));
+      throw new Error(body.detail || ("HTTP " + r.status));
+    }}
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    document.getElementById("video-preview").src = url;
+    document.getElementById("video-download").href = url;
+    wrap.hidden = false;
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+
+async function postToYouTube() {{
+  const msg = "Render and upload this full long-form video to YouTube right now? "
+    + "This takes several minutes and can't be undone. Always watch the preview "
+    + "first — this does not show you the video before uploading it.";
+  if (!confirm(msg)) return;
+  const btn = document.getElementById("post-btn");
+  const status = document.getElementById("post-status");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Posting… (several minutes)";
+  status.textContent = ""; status.className = "post-status";
+  try {{
+    const r = await fetch("/admin/longform/post", {{ method: "POST" }});
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+    status.textContent = "Uploaded (private) — " + body.url;
+    status.className = "post-status ok";
+  }} catch (e) {{
+    status.textContent = "Failed: " + e.message;
+    status.className = "post-status bad";
+  }} finally {{
+    btn.disabled = false; btn.textContent = original;
+  }}
+}}
+</script>
+</body>
+</html>"""
