@@ -58,7 +58,8 @@ SLIDE_PADDING = 0.6
 CHART_N_FRAMES = 22
 CHART_RAMP_SECONDS = 1.5
 
-MUSIC_VOLUME_DB = -13  # under the narration, present but not competing with it
+MUSIC_VOLUME_DB = -22  # under the narration, present but not competing with it
+MUSIC_INTRO_SECONDS = 3  # music plays only this long, then silence — an intro sting, not a bed
 
 
 class ShortsAssemblyError(Exception):
@@ -234,12 +235,21 @@ async def render_short_video(db: AsyncSession, slides: list[dict], items: list[d
         music_path = None
         if music_configured:
             total_dur = await _probe_duration(silent_path)
+            intro_dur = min(MUSIC_INTRO_SECONDS, total_dur)
             track = music.pick_track()
             music_path = tmp_path / "music.m4a"
+            # -t placed before -i makes it an INPUT option (trims/loops
+            # the track to intro_dur seconds of source audio) rather
+            # than an output duration cap — the latter would silently
+            # override apad's padding and cut the whole file back down
+            # to intro_dur, verified the hard way against the real
+            # track. Only the first intro_dur seconds are real track
+            # audio; apad then pads the rest with silence out to the
+            # full video length — an intro sting, not a bed under the
+            # whole narration.
             await _run_ffmpeg(
-                "-stream_loop", "-1", "-i", str(track),
-                "-t", f"{total_dur:.3f}",
-                "-af", f"volume={MUSIC_VOLUME_DB}dB",
+                "-stream_loop", "-1", "-t", f"{intro_dur:.3f}", "-i", str(track),
+                "-af", f"volume={MUSIC_VOLUME_DB}dB,apad=whole_dur={total_dur:.3f}",
                 "-c:a", "aac", music_path.name,
                 cwd=tmp_path,
             )
