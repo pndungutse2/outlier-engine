@@ -4,19 +4,24 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Outlier Intelligence Engine — Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --void: #05070d; --page: #05070d; --surface: #0e1424; --surface-2: #141c33;
-    --text-primary: #e8ecf7; --text-secondary: #8792ab; --muted: #6b7690;
-    --grid: rgba(140,160,220,0.10); --axis: rgba(140,160,220,0.24);
-    --border: rgba(140,160,220,0.14); --border-strong: rgba(140,160,220,0.28);
-    --series-1: #4ee1ff; --series-2: #8b7cff; --series-3: #ff8fd6; --series-4: #ffcf5c;
-    --series-5: #6fe0c0; --series-6: #7ea8ff; --series-7: #ff8a5c; --series-8: #c792ff;
-    --on-accent: #02131a;
-    --good: #39ff88; --warning: #ffb84d; --serious: #ff9d5c; --critical: #ff6473;
-    --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+    --void: oklch(16% 0.006 260); --page: oklch(16% 0.006 260);
+    --surface: oklch(21% 0.006 260); --surface-2: oklch(25% 0.006 260);
+    --text-primary: oklch(96% 0.01 90); --text-secondary: oklch(65% 0.01 90); --muted: oklch(55% 0.01 90);
+    --grid: oklch(28% 0.006 260 / .5); --axis: oklch(35% 0.006 260);
+    --border: oklch(28% 0.006 260); --border-strong: oklch(35% 0.006 260);
+    --series-1: oklch(72% 0.17 35); --series-2: oklch(72% 0.17 290); --series-3: oklch(72% 0.17 190);
+    --series-4: oklch(72% 0.17 340); --series-5: oklch(72% 0.17 150); --series-6: oklch(72% 0.17 250);
+    --series-7: oklch(75% 0.15 75); --series-8: oklch(72% 0.17 315);
+    --on-accent: oklch(16% 0.006 260);
+    --good: oklch(72% 0.17 150); --warning: oklch(75% 0.15 75); --serious: oklch(70% 0.17 50); --critical: oklch(65% 0.17 25);
+    --display: "Space Grotesk", -apple-system, "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
     --shadow: none;
-    --shadow-lift: 0 10px 30px rgba(78,225,255,0.08), 0 2px 10px rgba(0,0,0,0.5);
+    --shadow-lift: 0 10px 30px oklch(72% 0.17 35 / .08), 0 2px 10px rgba(0,0,0,0.5);
   }
   * { box-sizing: border-box; }
   /* The hidden attribute must win over any class's own `display:` rule —
@@ -24,8 +29,8 @@
      display:flex on the same selector JS toggles [hidden] on. */
   [hidden] { display: none !important; }
   html, body { margin: 0; background: var(--page); color: var(--text-primary);
-    font-family: -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-  ::selection { background: rgba(78,225,255,0.3); color: var(--on-accent); }
+    font-family: "Public Sans", -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  ::selection { background: oklch(72% 0.17 35 / .3); color: var(--on-accent); }
   :focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
   .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 72px; }
   a { color: var(--series-1); text-decoration: none; }
@@ -37,10 +42,10 @@
     display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   .brand { display: flex; align-items: center; gap: 11px; }
   .brand-mark { width: 30px; height: 30px; border-radius: 7px; flex: none;
-    background: linear-gradient(145deg, rgba(78,225,255,0.22), rgba(139,124,255,0.12));
+    background: linear-gradient(145deg, oklch(72% 0.17 35 / .22), oklch(72% 0.17 290 / .12));
     border: 1px solid var(--border-strong); display: flex; align-items: center;
     justify-content: center; font-family: var(--mono); font-size: 13px; color: var(--series-1); }
-  h1 { font-size: 15px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; margin: 0 0 2px; }
+  h1 { font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin: 0 0 2px; }
   .sub { color: var(--text-secondary); font-size: 12.5px; font-family: var(--mono); }
   .sub b { color: var(--text-primary); font-weight: 600; }
   .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -48,13 +53,13 @@
   .live { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary);
     font-family: var(--mono); }
   .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); flex: none;
-    box-shadow: 0 0 0 0 rgba(57,255,136,.6); }
+    box-shadow: 0 0 0 0 oklch(72% 0.17 150 / .6); }
   .live-dot.live { animation: pulse 2.2s ease-out infinite; }
   .live-dot.paused { background: var(--muted); box-shadow: none; }
   @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(57,255,136,.55); }
-    70% { box-shadow: 0 0 0 7px rgba(57,255,136,0); }
-    100% { box-shadow: 0 0 0 0 rgba(57,255,136,0); }
+    0% { box-shadow: 0 0 0 0 oklch(72% 0.17 150 / .55); }
+    70% { box-shadow: 0 0 0 7px oklch(72% 0.17 150 / 0); }
+    100% { box-shadow: 0 0 0 0 oklch(72% 0.17 150 / 0); }
   }
   @media (prefers-reduced-motion: reduce) { .live-dot.live { animation: none; } }
 
@@ -67,13 +72,7 @@
 
   /* ---------- cards ---------- */
   .card { position: relative; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 10px; box-shadow: var(--shadow); padding: 18px; }
-  .card::before, .card::after {
-    content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none; }
-  .card::before { top: -1px; left: -1px;
-    border-top: 2px solid rgba(78,225,255,0.3); border-left: 2px solid rgba(78,225,255,0.3); }
-  .card::after { bottom: -1px; right: -1px;
-    border-bottom: 2px solid rgba(78,225,255,0.3); border-right: 2px solid rgba(78,225,255,0.3); }
+    border-radius: 14px; box-shadow: var(--shadow); padding: 18px; }
   .card h2 { font-size: 11.5px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.08em; color: var(--text-secondary); margin: 0 0 4px; font-family: var(--mono); }
   .card .note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 14px; line-height: 1.5; }
@@ -120,7 +119,7 @@
     padding: 14px 16px; box-shadow: var(--shadow); }
   .kpi .label { font-size: 10.5px; color: var(--muted); text-transform: uppercase;
     letter-spacing: 0.06em; margin-bottom: 7px; font-family: var(--mono); }
-  .kpi .value { font-size: 26px; font-weight: 600; line-height: 1; font-family: var(--mono);
+  .kpi .value { font-size: 26px; font-weight: 700; line-height: 1; font-family: var(--display);
     font-variant-numeric: tabular-nums; }
   .kpi .value small { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
   .kpi.accent .value { color: var(--good); }
@@ -135,9 +134,9 @@
   .hero-left { flex: none; }
   .hero-eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em;
     color: var(--violet, var(--series-2)); margin-bottom: 5px; font-family: var(--mono); }
-  .hero-value { font-size: 46px; font-weight: 600; letter-spacing: -0.01em; line-height: 1;
-    color: var(--text-primary); font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  .hero-card.is-outlier .hero-value { color: var(--good); text-shadow: 0 0 26px rgba(57,255,136,0.4); }
+  .hero-value { font-size: 46px; font-weight: 700; letter-spacing: -0.01em; line-height: 1;
+    color: var(--text-primary); font-family: var(--display); font-variant-numeric: tabular-nums; }
+  .hero-card.is-outlier .hero-value { color: var(--good); text-shadow: 0 0 26px oklch(72% 0.17 150 / .4); }
   .hero-right { min-width: 0; flex: 1 1 260px; }
   .hero-title { display: block; font-size: 16px; font-weight: 650; color: var(--text-primary); margin-bottom: 3px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -205,7 +204,7 @@
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   td { font-variant-numeric: tabular-nums; }
   tr:last-child td { border-bottom: none; }
-  tbody tr:hover { background: rgba(78,225,255,0.035); }
+  tbody tr:hover { background: oklch(72% 0.17 35 / .035); }
   .pill { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
     border: 1px solid var(--border); color: var(--text-secondary); font-family: var(--mono); }
   .pill.good { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
@@ -266,7 +265,7 @@
      reach, not tucked away. */
   .account-menu-wrap { position: relative; }
   .account-avatar { width: 34px; height: 34px; border-radius: 50%; flex: none;
-    background: linear-gradient(145deg, rgba(78,225,255,0.22), rgba(139,124,255,0.14));
+    background: linear-gradient(145deg, oklch(72% 0.17 35 / .22), oklch(72% 0.17 290 / .14));
     border: 1px solid var(--border-strong); color: var(--series-1); font-family: var(--mono);
     font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
     cursor: pointer; }
@@ -280,7 +279,7 @@
   .plan-pill { display: inline-block; margin-top: 5px; font-size: 10.5px; font-weight: 700;
     text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 5px;
     color: var(--text-secondary); background: var(--surface-2); font-family: var(--mono); }
-  .plan-pill.paid { color: var(--good); background: rgba(57,255,136,0.1); }
+  .plan-pill.paid { color: var(--good); background: oklch(72% 0.17 150 / .1); }
   .account-menu-divider { height: 1px; background: var(--border); margin: 6px 2px; }
   .account-menu-item { display: block; width: 100%; text-align: left; background: transparent;
     border: 0; color: var(--text-primary); font-size: 13px; padding: 8px 10px; border-radius: 6px;
@@ -288,22 +287,16 @@
   .account-menu-item:hover { background: var(--surface-2); }
   .account-menu-item:disabled { opacity: .5; cursor: default; }
   .account-menu-danger { color: var(--muted); font-size: 12px; }
-  .account-menu-danger:hover { color: var(--critical); background: rgba(255,100,115,0.08); }
+  .account-menu-danger:hover { color: var(--critical); background: oklch(65% 0.17 25 / .08); }
 
   #content.gated { filter: blur(4px); pointer-events: none; user-select: none; }
 
   .gate-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center;
     justify-content: center; background: rgba(2,4,10,0.7); padding: 20px; }
   .gate-modal { position: relative; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 12px; box-shadow: var(--shadow-lift); padding: 26px 28px; max-width: 360px;
+    border-radius: 16px; box-shadow: var(--shadow-lift); padding: 26px 28px; max-width: 360px;
     width: 100%; text-align: center; }
-  .gate-modal::before, .gate-modal::after {
-    content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none; }
-  .gate-modal::before { top: -1px; left: -1px;
-    border-top: 2px solid rgba(78,225,255,0.3); border-left: 2px solid rgba(78,225,255,0.3); }
-  .gate-modal::after { bottom: -1px; right: -1px;
-    border-bottom: 2px solid rgba(78,225,255,0.3); border-right: 2px solid rgba(78,225,255,0.3); }
-  .gate-modal h2 { font-size: 17px; margin: 0 0 6px; text-transform: none; letter-spacing: 0; color: var(--text-primary); }
+  .gate-modal h2 { font-family: var(--display); font-size: 17px; margin: 0 0 6px; text-transform: none; letter-spacing: 0; color: var(--text-primary); }
   .gate-modal p { font-size: 13px; color: var(--text-secondary); margin: 0 0 16px; line-height: 1.5; }
   .gate-modal form { display: flex; flex-direction: column; gap: 10px; }
   .gate-modal input[type="email"], .gate-modal input[type="text"] { font-size: 14px; background: var(--void);
@@ -1013,7 +1006,7 @@ function trendButton(videoId, title, channel) {
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    showTrendModal(videoId, title, channel);
+    location.href = `/video/${encodeURIComponent(videoId)}`;
   });
   return btn;
 }
@@ -1222,18 +1215,17 @@ async function showInsightsModal(channelId, title) {
 function hideInsightsModal() {
   document.getElementById("insights-modal").hidden = true;
 }
-// Paid-only, backend-enforced (app/api.py's five /api/channels/{id}/*
-// endpoints behind the modal each check is_paid server-side) — checked
-// before the modal even opens, so a free/anonymous click never fires
-// five requests that are just going to 401/402.
+// Links to the full /channel/{id} page (video list + KPIs is public there;
+// only its own "Channel insights" section is paid-gated, enforced
+// server-side same as before) — no client-side pre-gate needed here since
+// the destination has real value for a free/anonymous visitor too, unlike
+// the old all-paid modal this replaced.
 function insightsButton(channelId, title) {
   const btn = el("button", { type: "button", class: "trend-btn", text: "Insights" });
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!STATE.loggedIn) { showGate(); return; }
-    if (STATE.plan !== "paid") { showUpgradeModal(); return; }
-    showInsightsModal(channelId, title);
+    location.href = `/channel/${encodeURIComponent(channelId)}`;
   });
   return btn;
 }
@@ -1273,7 +1265,7 @@ function whyButton(videoId, title, explanationStatus) {
   btn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    askWhy(videoId, title, btn);
+    location.href = `/video/${encodeURIComponent(videoId)}`;
   });
   return btn;
 }
@@ -1326,7 +1318,7 @@ function renderHero(scores) {
     el("div", { class: "hero-value", text: top.score.toFixed(2) + "×" }),
   ]);
   const whyBtn = el("button", { type: "button", class: "hero-why-btn", text: "Why is this breaking out?" });
-  whyBtn.addEventListener("click", () => askWhy(top.video_id, top.title, whyBtn));
+  whyBtn.addEventListener("click", () => { location.href = `/video/${encodeURIComponent(top.video_id)}`; });
   const right = el("div", { class: "hero-right" }, [
     el("a", { class: "hero-title", href: top.url, target: "_blank", rel: "noopener", text: top.title }),
     el("div", { class: "hero-meta", text: `${top.channel} · ${comma(top.view_count)} views · ${top.age_days}d old · ${top.is_short ? "Short" : "Long-form"}` }),
@@ -1829,7 +1821,7 @@ function renderChannels(channels, metric, scoredCount, topScore) {
   const { shown, start, totalPages } = paginate("channels", rows);
   shown.forEach(({ c, b, scored, top }) => {
     body.appendChild(el("tr", {}, [
-      el("td", { class: "col-title", text: c.title }),
+      el("td", { class: "col-title" }, [el("a", { href: `/channel/${encodeURIComponent(c.id)}`, text: c.title })]),
       el("td", { class: "col-subs num", text: fmt(c.subscriber_count) }),
       el("td", { class: "col-baseline num", text: b ? bval(b.median) : "—" }),
       el("td", { class: "col-mad num", text: b ? bval(b.mad) : "—" }),

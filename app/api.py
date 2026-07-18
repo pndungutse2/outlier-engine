@@ -640,6 +640,22 @@ async def dashboard_page():
     return FileResponse(STATIC_DIR / "dashboard.html")
 
 
+@router.get("/channel/{channel_id}", include_in_schema=False)
+async def channel_page(channel_id: str):
+    """Self-contained HTML channel deep-dive (fetches /api/channels/{id}/*
+    client-side, reads channel_id from the URL path). Same shell pattern
+    as /dashboard — no server-side data baked in, channel_id existing or
+    not is checked client-side against the real API."""
+    return FileResponse(STATIC_DIR / "channel.html")
+
+
+@router.get("/video/{video_id}", include_in_schema=False)
+async def video_page(video_id: str):
+    """Self-contained HTML video deep-dive — same shell pattern as
+    /dashboard and /channel/{id}."""
+    return FileResponse(STATIC_DIR / "video.html")
+
+
 @router.get("/settings", include_in_schema=False, dependencies=[Depends(require_admin)])
 async def settings_page():
     """Self-contained HTML admin UI (hits /admin/* client-side). Gated at
@@ -819,8 +835,13 @@ async def video_trend(
     """A video's full score history across every scoring run, plus its
     channel's baseline history over the same window — lets the trend modal
     show not just "this video is at 45x" but "was it always this high, and
-    is the channel's whole baseline moving too." No cache: single-video
-    queries, fired only on modal open, not on every 30s dashboard poll."""
+    is the channel's whole baseline moving too." Also returns momentum
+    (latest run vs. the one before it — free, already in score_history)
+    and niche_rank (this video's standing among its niche's current
+    outliers — one extra scoped query, same definition as
+    _compute_dashboard_data's, just for one video instead of a whole
+    niche). No cache: single-video queries, fired only on modal/page
+    open, not on every 30s dashboard poll."""
     video = (
         await db.execute(select(Video).where(Video.id == video_id))
     ).scalar_one_or_none()
@@ -831,7 +852,7 @@ async def video_trend(
     ).scalar_one_or_none()
 
     score_stmt = (
-        select(OutlierScore.score, OutlierScore.scored_at)
+        select(OutlierScore.score, OutlierScore.scored_at, OutlierScore.is_outlier)
         .where(OutlierScore.video_id == video_id, OutlierScore.method == method)
         .order_by(OutlierScore.scored_at.asc())
     )
@@ -853,13 +874,69 @@ async def video_trend(
     )
     baseline_rows = (await db.execute(baseline_stmt)).all()
 
+    latest_view_count = (
+        await db.execute(
+            select(StatSnapshot.view_count)
+            .where(StatSnapshot.video_id == video_id)
+            .order_by(StatSnapshot.captured_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    momentum = None
+    if len(score_rows) >= 2:
+        prev_score, prev_scored_at, _ = score_rows[-2]
+        latest_score, _, _ = score_rows[-1]
+        momentum = {
+            "delta": round(latest_score - prev_score, 3),
+            "direction": (
+                "up" if latest_score > prev_score
+                else "down" if latest_score < prev_score
+                else "flat"
+            ),
+            "prev_score": round(prev_score, 3),
+            "prev_scored_at": prev_scored_at.isoformat(),
+        }
+
+    niche_rank = None
+    if channel is not None:
+        niche_latest = (
+            select(OutlierScore)
+            .where(OutlierScore.method == method)
+            .distinct(OutlierScore.video_id)
+            .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+            .subquery()
+        )
+        niche_score = aliased(OutlierScore, niche_latest)
+        niche_stmt = (
+            select(niche_score.video_id, niche_score.score)
+            .join(Video, Video.id == niche_score.video_id)
+            .join(Channel, Channel.id == Video.channel_id)
+            .where(Channel.niche == channel.niche, niche_score.is_outlier.is_(True))
+            .order_by(niche_score.score.desc())
+        )
+        niche_rows = (await db.execute(niche_stmt)).all()
+        for rank, (vid, _) in enumerate(niche_rows, start=1):
+            if vid == video_id:
+                niche_rank = {"rank": rank, "of": len(niche_rows)}
+                break
+
     return {
         "video_id": video.id,
         "title": video.title,
+        "url": f"https://youtube.com/watch?v={video.id}",
         "channel": channel.title if channel else None,
+        "channel_id": video.channel_id,
+        "niche": channel.niche if channel else None,
+        "published_at": video.published_at,
+        "is_short": video.is_short,
+        "view_count": latest_view_count,
         "method": method,
+        "momentum": momentum,
+        "niche_rank": niche_rank,
+        "is_outlier": score_rows[-1][2] if score_rows else False,
         "score_history": [
-            {"score": round(s, 3), "scored_at": t.isoformat()} for s, t in score_rows
+            {"score": round(s, 3), "scored_at": t.isoformat()} for s, t, _ in score_rows
         ],
         "baseline_history": [
             {"median": round(m, 3), "computed_at": t.isoformat()} for m, t in baseline_rows
@@ -899,6 +976,74 @@ async def topic_trend(
         "history": [
             {"period_start": p.isoformat(), "video_count": c} for p, c in rows
         ],
+    }
+
+
+@router.get("/api/channels/{channel_id}/videos")
+async def channel_videos(
+    channel_id: str, method: str = "velocity_v1", db: AsyncSession = Depends(get_db)
+):
+    """This channel's own tracked videos — latest view count, latest score,
+    a short view-count sparkline history, and breakout flag. Public, same
+    trust level as /outliers' leaderboard — unlike the five Channel Insights
+    endpoints below (similar/cadence/patterns/growth/recommendations), which
+    stay paid. Powers /channel/{id}'s video table."""
+    channel = (
+        await db.execute(select(Channel).where(Channel.id == channel_id))
+    ).scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(404, f"no channel with id {channel_id!r}")
+
+    latest_score = (
+        select(OutlierScore)
+        .where(OutlierScore.method == method)
+        .distinct(OutlierScore.video_id)
+        .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
+        .subquery()
+    )
+    score = aliased(OutlierScore, latest_score)
+
+    stmt = (
+        select(Video, score.score, score.is_outlier)
+        .outerjoin(score, score.video_id == Video.id)
+        .where(Video.channel_id == channel_id)
+        .order_by(Video.published_at.desc())
+    )
+    rows = (await db.execute(stmt)).all()
+
+    video_ids = [v.id for v, _, _ in rows]
+    history_by_video: dict[str, list[int]] = defaultdict(list)
+    if video_ids:
+        snap_stmt = (
+            select(StatSnapshot.video_id, StatSnapshot.view_count)
+            .where(StatSnapshot.video_id.in_(video_ids))
+            .order_by(StatSnapshot.video_id, StatSnapshot.captured_at.asc())
+        )
+        for vid, views in (await db.execute(snap_stmt)).all():
+            history_by_video[vid].append(views)
+
+    videos = []
+    for v, s, is_outlier in rows:
+        history = history_by_video.get(v.id, [])
+        videos.append({
+            "video_id": v.id,
+            "title": v.title,
+            "url": f"https://youtube.com/watch?v={v.id}",
+            "published_at": v.published_at,
+            "is_short": v.is_short,
+            "view_count": history[-1] if history else 0,
+            "score": round(s, 2) if s is not None else None,
+            "is_outlier": bool(is_outlier),
+            "view_history": history[-10:],
+        })
+
+    return {
+        "channel_id": channel.id,
+        "channel_title": channel.title,
+        "niche": channel.niche,
+        "subscriber_count": channel.subscriber_count,
+        "video_count": channel.video_count,
+        "videos": videos,
     }
 
 

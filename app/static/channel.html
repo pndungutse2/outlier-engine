@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Channel | Outlier Intelligence Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --void: oklch(16% 0.006 260); --surface: oklch(21% 0.006 260); --surface-2: oklch(25% 0.006 260);
+    --text-primary: oklch(96% 0.01 90); --text-secondary: oklch(65% 0.01 90); --muted: oklch(55% 0.01 90);
+    --border: oklch(28% 0.006 260); --border-strong: oklch(35% 0.006 260);
+    --accent: oklch(72% 0.17 35); --violet: oklch(72% 0.17 290); --cyan: oklch(72% 0.17 190);
+    --on-accent: oklch(16% 0.006 260);
+    --good: oklch(72% 0.17 150); --critical: oklch(65% 0.17 25);
+    --display: "Space Grotesk", -apple-system, "Segoe UI", system-ui, sans-serif;
+    --body: "Public Sans", -apple-system, "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--void); color: var(--text-primary); font-family: var(--body);
+    -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .layout { display: flex; min-height: 100vh; }
+
+  /* ---------- sidebar ---------- */
+  .sidebar { width: 232px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 24px 18px;
+    display: flex; flex-direction: column; gap: 24px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand-row { display: flex; align-items: center; gap: 10px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 9px; flex: none;
+    background: linear-gradient(135deg, var(--accent), var(--violet));
+    display: flex; align-items: center; justify-content: center; font-family: var(--display);
+    font-weight: 700; font-size: 13px; color: var(--on-accent); }
+  .brand-name { font-family: var(--display); font-weight: 600; font-size: 12.5px; line-height: 1.25; }
+  .breadcrumb { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary);
+    padding: 8px 4px; border-radius: 8px; }
+  .breadcrumb:hover { color: var(--accent); }
+  .sidebar-card { padding: 14px 12px; border-radius: 12px; background: var(--surface);
+    border: 1px solid var(--border); }
+  .sidebar-card .eyebrow { font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); font-family: var(--mono); margin-bottom: 6px; }
+  .sidebar-card .channel-title { font-family: var(--display); font-weight: 700; font-size: 15px;
+    line-height: 1.3; margin-bottom: 6px; word-break: break-word; }
+  .sidebar-card .channel-meta { font-size: 12px; color: var(--text-secondary); font-family: var(--mono); }
+  .niche-pill { display: inline-flex; margin-top: 10px; font-size: 11px; font-weight: 600;
+    padding: 4px 10px; border-radius: 100px; background: oklch(72% 0.17 35 / .12);
+    border: 1px solid oklch(72% 0.17 35 / .35); color: var(--accent); }
+
+  /* ---------- main ---------- */
+  .main { flex: 1; min-width: 0; padding: 32px 40px 60px; }
+  .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+    flex-wrap: wrap; margin-bottom: 28px; }
+  .page-title { font-family: var(--display); font-weight: 700; font-size: 26px; }
+  .page-sub { font-size: 13px; color: var(--text-secondary); margin-top: 4px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 36px; }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  .kpi .label { font-size: 11.5px; color: var(--text-secondary); margin-bottom: 8px; }
+  .kpi .value { font-family: var(--display); font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .section-title { font-family: var(--display); font-weight: 600; font-size: 15px; margin: 0 0 14px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px;
+    margin-bottom: 16px; }
+  .card h3 { font-size: 13px; font-weight: 600; margin: 0 0 12px; }
+  .card .note { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 14px; line-height: 1.5; }
+
+  .videos-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; overflow-x: auto; }
+  .videos-head, .video-row { display: grid;
+    grid-template-columns: 52px minmax(220px,1fr) 90px 84px 74px 70px 96px 128px;
+    gap: 10px; padding: 10px 16px; align-items: center; min-width: 920px; }
+  .videos-head { background: var(--surface); font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: .05em; color: var(--muted); font-family: var(--mono); }
+  .video-row { border-top: 1px solid var(--border); background: var(--void); }
+  .video-thumb { width: 52px; height: 34px; border-radius: 6px; object-fit: cover; background: var(--surface-2); }
+  .video-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .video-title:hover { text-decoration: underline; }
+  .video-meta { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .video-num { font-size: 12.5px; font-family: var(--mono); font-weight: 500; }
+  .breakout-pill { font-size: 10.5px; font-weight: 600; color: var(--on-accent); background: var(--accent);
+    padding: 4px 9px; border-radius: 100px; width: fit-content; letter-spacing: .02em; }
+  .analysis-link { font-size: 12px; font-weight: 600; color: var(--accent); text-align: right; }
+  .analysis-link:hover { text-decoration: underline; }
+
+  .rec-subhead { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--accent); margin: 14px 0 6px; font-family: var(--mono); }
+  .rec-subhead:first-child { margin-top: 0; }
+  .rec-row { padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .rec-row:last-child { border-bottom: none; }
+  .rec-row-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+  .lock-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pill { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 2px 9px; border-radius: 100px;
+    border: 1px solid var(--accent); color: var(--accent); font-family: var(--mono); }
+  .upgrade-btn { font-size: 12.5px; font-weight: 700; color: var(--on-accent); background: var(--accent);
+    border: 0; border-radius: 7px; padding: 8px 14px; cursor: pointer; }
+
+  .empty, #status { text-align: center; padding: 40px 16px; color: var(--text-secondary); font-family: var(--mono);
+    font-size: 13px; }
+  .err { color: var(--critical); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="sidebar">
+    <a class="brand-row" href="/dashboard">
+      <div class="brand-mark">OIE</div>
+      <div class="brand-name">Outlier<br />Intelligence Engine</div>
+    </a>
+    <a class="breadcrumb" href="/dashboard">&larr; Dashboard</a>
+    <div class="sidebar-card" id="sidebar-channel">
+      <div class="eyebrow">Channel</div>
+      <div class="channel-title" id="sidebar-title">Loading…</div>
+      <div class="channel-meta" id="sidebar-meta"></div>
+      <div class="niche-pill" id="sidebar-niche" hidden></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div id="status">Loading channel…</div>
+    <div id="content" hidden>
+      <div class="page-head">
+        <div>
+          <div class="page-title" id="page-title"></div>
+          <div class="page-sub">Tracked video performance and channel-level signals</div>
+        </div>
+      </div>
+
+      <div class="kpis" id="kpis"></div>
+
+      <div class="section-title">Videos</div>
+      <div class="videos-wrap">
+        <div class="videos-head">
+          <div></div><div>Video</div><div>Published</div><div>Views</div><div>Score</div>
+          <div>Trend</div><div></div><div></div>
+        </div>
+        <div id="videos-list"></div>
+      </div>
+      <div class="empty" id="videos-empty" hidden>No tracked videos for this channel yet.</div>
+
+      <div style="margin-top: 32px">
+        <div class="section-title">Channel insights</div>
+        <div class="card" id="insights-locked">
+          <div class="lock-note">
+            <div>
+              <div class="note" style="margin:0">Growth trajectory, posting cadence, similar channels, and
+                content-gap recommendations for this channel. <span class="pill">Paid</span></div>
+            </div>
+            <button class="upgrade-btn" type="button" onclick="location.href='/dashboard'">Sign in / upgrade</button>
+          </div>
+        </div>
+        <div id="insights-content" hidden>
+          <div class="card" id="growth-card"></div>
+          <div class="card" id="cadence-card"></div>
+          <div class="card" id="recs-card"></div>
+          <div class="card" id="similar-card"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CHANNEL_ID = location.pathname.split("/").filter(Boolean)[1];
+const el = (tag, attrs = {}, kids = []) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") n.textContent = v;
+    else if (k === "html") n.innerHTML = v;
+    else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== undefined && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of [].concat(kids)) if (k) n.appendChild(k);
+  return n;
+};
+const fmt = (n) => {
+  if (n === null || n === undefined) return "—";
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+  if (n >= 1000) return Math.round(n / 1000) + "K";
+  return String(n);
+};
+const fmtDate = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const ACRONYMS = new Set(["ai", "ml", "seo", "ui", "ux"]);
+const nicheTitle = (n) => (n || "").split("-").map(
+  (w) => ACRONYMS.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)
+).join(" ");
+const sparkPoints = (values) => {
+  if (!values || values.length < 2) return "";
+  const lo = Math.min(...values), hi = Math.max(...values), span = Math.max(hi - lo, 1);
+  return values.map((v, i) => {
+    const x = (i / (values.length - 1)) * 60;
+    const y = 22 - ((v - lo) / span) * 20;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+};
+
+async function api(path) {
+  const r = await fetch(path);
+  if (r.status === 401 || r.status === 402) return { _gated: r.status };
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+function renderVideos(data) {
+  document.getElementById("sidebar-title").textContent = data.channel_title;
+  document.getElementById("sidebar-meta").textContent = `${fmt(data.subscriber_count)} subscribers`;
+  const nichePill = document.getElementById("sidebar-niche");
+  nichePill.textContent = nicheTitle(data.niche);
+  nichePill.hidden = false;
+  document.getElementById("page-title").textContent = data.channel_title;
+
+  const outlierCount = data.videos.filter((v) => v.is_outlier).length;
+  const totalViews = data.videos.reduce((s, v) => s + (v.view_count || 0), 0);
+  const kpis = [
+    ["Subscribers", fmt(data.subscriber_count)],
+    ["Tracked views", fmt(totalViews)],
+    ["Videos tracked", String(data.video_count)],
+    ["Breakout rate", data.videos.length ? Math.round((outlierCount / data.videos.length) * 100) + "%" : "—"],
+  ];
+  const kpiWrap = document.getElementById("kpis");
+  kpiWrap.innerHTML = "";
+  for (const [label, value] of kpis) {
+    kpiWrap.appendChild(el("div", { class: "kpi" }, [
+      el("div", { class: "label", text: label }),
+      el("div", { class: "value", text: value }),
+    ]));
+  }
+
+  const list = document.getElementById("videos-list");
+  list.innerHTML = "";
+  if (!data.videos.length) {
+    document.getElementById("videos-empty").hidden = false;
+  }
+  for (const v of data.videos) {
+    const thumb = el("img", {
+      class: "video-thumb",
+      src: `https://i.ytimg.com/vi/${v.video_id}/mqdefault.jpg`,
+      alt: "",
+      loading: "lazy",
+    });
+    const titleLink = el("a", { class: "video-title", href: v.url, target: "_blank", rel: "noopener", text: v.title });
+    const scoreEl = v.score === null
+      ? el("span", { class: "video-num", text: "—" })
+      : el("span", { class: "video-num", text: v.score.toFixed(1) + "×" });
+    const trendSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    trendSvg.setAttribute("width", "60"); trendSvg.setAttribute("height", "24"); trendSvg.setAttribute("viewBox", "0 0 60 24");
+    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    poly.setAttribute("points", sparkPoints(v.view_history));
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", v.is_outlier ? "var(--accent)" : "var(--muted)");
+    poly.setAttribute("stroke-width", "1.6");
+    trendSvg.appendChild(poly);
+    const badge = v.is_outlier ? el("div", { class: "breakout-pill", text: "BREAKOUT" }) : el("div", {});
+    const analysisLink = el("a", { class: "analysis-link", href: `/video/${v.video_id}`, text: "View analysis →" });
+    list.appendChild(el("div", { class: "video-row" }, [
+      thumb, titleLink,
+      el("div", { class: "video-meta", text: fmtDate(v.published_at) }),
+      el("div", { class: "video-num", text: fmt(v.view_count) }),
+      scoreEl, trendSvg, badge, analysisLink,
+    ]));
+  }
+}
+
+async function loadInsights() {
+  const [growth, cadence, recs, similar] = await Promise.all([
+    api(`/api/channels/${CHANNEL_ID}/growth`),
+    api(`/api/channels/${CHANNEL_ID}/cadence`),
+    api(`/api/channels/${CHANNEL_ID}/recommendations`),
+    api(`/api/channels/${CHANNEL_ID}/similar`),
+  ]);
+  if (growth._gated) {
+    document.getElementById("insights-locked").hidden = false;
+    document.getElementById("insights-content").hidden = true;
+    return;
+  }
+  document.getElementById("insights-locked").hidden = true;
+  document.getElementById("insights-content").hidden = false;
+
+  const growthCard = document.getElementById("growth-card");
+  growthCard.innerHTML = "";
+  growthCard.appendChild(el("h3", { text: "Growth trajectory" }));
+  const growthTrend = growth.trend || "not_enough_data";
+  growthCard.appendChild(el("div", { class: "note", style: "margin:0",
+    text: growth.current_subscribers
+      ? `${fmt(growth.current_subscribers)} subscribers · trend: ${growthTrend.replaceAll("_", " ")}`
+      : "Not enough history yet." }));
+
+  const cadenceCard = document.getElementById("cadence-card");
+  cadenceCard.innerHTML = "";
+  cadenceCard.appendChild(el("h3", { text: "Posting cadence" }));
+  cadenceCard.appendChild(el("div", { class: "note", style: "margin:0",
+    text: cadence.recent && cadence.recent.video_count
+      ? `${cadence.recent.video_count} videos in the last 30 days (${cadence.trend.replaceAll("_", " ")}) — avg ${cadence.recent.avg_days_between ? cadence.recent.avg_days_between.toFixed(1) : "—"} days between uploads`
+      : "Not enough recent uploads yet." }));
+
+  const recsCard = document.getElementById("recs-card");
+  recsCard.innerHTML = "";
+  recsCard.appendChild(el("h3", { text: "Recommendations" }));
+  if (recs.content_gaps && recs.content_gaps.length) {
+    recsCard.appendChild(el("div", { class: "rec-subhead", text: "Content gaps" }));
+    for (const g of recs.content_gaps.slice(0, 5)) {
+      recsCard.appendChild(el("div", { class: "rec-row" }, [
+        el("div", { text: g.term }),
+        el("div", { class: "rec-row-meta", text: `trending in ${g.niche_video_count} niche video(s), not covered yet` }),
+      ]));
+    }
+  }
+  if (recs.competitor_moves && recs.competitor_moves.length) {
+    recsCard.appendChild(el("div", { class: "rec-subhead", text: "Competitor moves" }));
+    for (const m of recs.competitor_moves.slice(0, 5)) {
+      recsCard.appendChild(el("a", { class: "rec-row", href: `/video/${m.video_id}`, style: "display:block" }, [
+        el("div", { text: m.title }),
+        el("div", { class: "rec-row-meta", text: `${m.channel_title} · ${m.score.toFixed(1)}×` }),
+      ]));
+    }
+  }
+  if (!(recs.content_gaps || []).length && !(recs.competitor_moves || []).length) {
+    recsCard.appendChild(el("div", { class: "note", style: "margin:0", text: "Nothing notable right now." }));
+  }
+
+  const similarCard = document.getElementById("similar-card");
+  similarCard.innerHTML = "";
+  similarCard.appendChild(el("h3", { text: "Similar channels" }));
+  if (similar.similar && similar.similar.length) {
+    for (const s of similar.similar.slice(0, 6)) {
+      similarCard.appendChild(el("a", { class: "rec-row", href: `/channel/${s.id}`, style: "display:block" }, [
+        el("div", { text: s.title }),
+        el("div", { class: "rec-row-meta", text: `${s.niche}${s.shared_topic_count ? " · " + s.shared_topic_count + " shared topics" : ""}` }),
+      ]));
+    }
+  } else {
+    similarCard.appendChild(el("div", { class: "note", style: "margin:0", text: "No similar channels found yet." }));
+  }
+}
+
+async function main() {
+  try {
+    const data = await api(`/api/channels/${CHANNEL_ID}/videos`);
+    renderVideos(data);
+    document.getElementById("status").hidden = true;
+    document.getElementById("content").hidden = false;
+    await loadInsights();
+  } catch (e) {
+    document.getElementById("status").innerHTML = `<span class="err">Failed to load: ${e.message}</span>`;
+  }
+}
+main();
+</script>
+</body>
+</html>
