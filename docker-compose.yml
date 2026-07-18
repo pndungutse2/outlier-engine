@@ -11,6 +11,13 @@ services:
       DATABASE_URL: postgresql+asyncpg://outlier:outlier@db:5432/outlier
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: localtest
+      # Local-only test keypair (not a third-party credential, no cost/abuse
+      # risk like OPENAI_API_KEY — safe to commit, same spirit as
+      # ADMIN_PASSWORD above). Production gets its own keypair via Railway
+      # env vars, never this one.
+      VAPID_PRIVATE_KEY: AALc60-vf2tlaGMdVCT0p4f-Ma-Ck4bTbvP4fg59QPw
+      VAPID_PUBLIC_KEY: BHx5DktUgKeSP8DJz3qQvVdnzmhWXcPCp2OE6reVgE7uh_9pYZ8Y4a1QqleHS5aVEWXF6KSL3vfKhXo95IfLfB0
+      VAPID_CLAIMS_EMAIL: dev-local@onavani.com
     volumes:
       # Hot reload: edit code on Windows, container picks it up.
       - ./app:/app/app

@@ -6,10 +6,12 @@ Milestone 0: skeleton. One job: prove the stack is alive end-to-end
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.admin import router as admin_router
@@ -66,6 +68,14 @@ app.add_middleware(
 # reverse-add order) — abusive requests get rejected before CORS or
 # routing does any work. See app/ratelimit.py for the per-path tiers.
 app.add_middleware(RateLimitMiddleware)
+
+# PWA icon assets (app/static/icons/*.png) — the one genuine "folder of
+# static binary files" in this app; everywhere else a page gets its own
+# explicit route (see app/api.py's /dashboard, /channel/{id}, etc.) since
+# those are curated pages, not a directory of interchangeable assets.
+app.mount(
+    "/static/icons", StaticFiles(directory=Path(__file__).parent / "static" / "icons"), name="icons"
+)
 
 app.include_router(jobs_router)
 app.include_router(admin_router)

@@ -83,6 +83,18 @@ class Settings(BaseSettings):
     youtube_oauth_client_secret: str = ""
     youtube_oauth_refresh_token: str = ""
 
+    # Web push (app/push.py) — standing AlertSubscription matches
+    # (app/alerts.py) push to a subscribed browser/device, not just email.
+    # A VAPID keypair identifies this server to push services (FCM, Mozilla
+    # Push, etc.); generate once with `uv run vapid --gen` (py-vapid, a
+    # pywebpush dependency) and set on the host. Empty private key = push
+    # silently disabled, same graceful-degradation pattern as everywhere
+    # else in this app. The public key isn't secret — it's handed to the
+    # browser via GET /push/vapid-public-key for PushManager.subscribe().
+    vapid_private_key: str = ""
+    vapid_public_key: str = ""
+    vapid_claims_email: str = ""  # contact address push services may use to reach the operator
+
 
 settings = Settings()
 

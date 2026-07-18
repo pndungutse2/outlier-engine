@@ -6,6 +6,14 @@
 <title>Channel | Outlier Intelligence Engine</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="/static/icons/favicon-16.png" />
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+<meta name="theme-color" content="#0c0d10" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="OIE" />
 <style>
   :root {
     --void: oklch(16% 0.006 260); --surface: oklch(21% 0.006 260); --surface-2: oklch(25% 0.006 260);
@@ -352,6 +360,11 @@ async function main() {
   }
 }
 main();
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+  });
+}
 </script>
 </body>
 </html>

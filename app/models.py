@@ -234,6 +234,15 @@ class OutlierScore(Base):
     is_outlier: Mapped[bool] = mapped_column(Boolean, index=True)
     method: Mapped[str] = mapped_column(String(30), default="median_ratio_v1")
 
+    # Matches the row_number() over (partition by video_id, method order by
+    # scored_at desc) shape every "latest score per video" query in
+    # app/api.py uses — see alembic/versions/0027 for why this exists (a
+    # missing index here was the actual root cause of /api/dashboard taking
+    # 9-14s in production, not payload size or frontend rendering).
+    __table_args__ = (
+        Index("ix_outlier_scores_video_method_scored_at", "video_id", "method", scored_at.desc()),
+    )
+
 
 class Niche(Base):
     """A tracked niche and the config that drives automated channel discovery
@@ -576,3 +585,26 @@ class LongformScript(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     yaml_text: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PushSubscription(Base):
+    """A subscriber's registered browser/device for web push (app/push.py),
+    created via PushManager.subscribe() client-side and posted to
+    POST /push/subscribe. A subscriber can have several (one per
+    device/browser they've enabled notifications on) — this is not a
+    singleton. endpoint is the push service URL the subscription is
+    delivered through (unique per registration); p256dh/auth are the
+    encryption keys pywebpush needs to encrypt the payload for that
+    endpoint. Rows are deleted on unsubscribe or when the push service
+    reports the endpoint as gone (410/404) — see app/push.py."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    subscriber_id: Mapped[int] = mapped_column(ForeignKey("subscribers.id"), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(255))
+    auth: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

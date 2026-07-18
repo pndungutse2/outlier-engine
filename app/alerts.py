@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app import push as push_module
 from app.models import AlertSubscription, Channel, OutlierScore, Subscriber, Video
 from app.notify import send_outlier_alert
 
@@ -135,6 +136,20 @@ async def check_and_send_alerts(db: AsyncSession) -> dict:
                     ]
                     if await send_outlier_alert(subscriber.email, sub.niche, match_dicts):
                         sent += 1
+                    # Same trigger, second channel — a phone push for
+                    # whoever's enabled it (app/push.py), alongside email,
+                    # not instead of it. Deep-links to the single strongest
+                    # match (matches is score-desc already); a push has far
+                    # less room than an email to list everything.
+                    top = match_dicts[0]
+                    extra = len(match_dicts) - 1
+                    body = f"{top['channel']} · {top['score']:.1f}×"
+                    if extra:
+                        body += f" (+{extra} more in {sub.niche})"
+                    await push_module.send_push_to_subscriber(
+                        db, subscriber.id,
+                        {"title": top["title"], "body": body, "url": f"/video/{top['video_id']}"},
+                    )
             else:
                 skipped_no_match += 1
             sub.last_checked_at = now

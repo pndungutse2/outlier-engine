@@ -15,7 +15,17 @@ from app.config import settings
 
 logger = logging.getLogger("uvicorn.error")
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+# work_mem: Postgres's per-connection default (4MB) is too small for the
+# window-function ranking queries in app/api.py (latest score per video) —
+# confirmed via EXPLAIN ANALYZE that a ~350K-row sort was spilling to disk
+# ("Sort Method: external merge") and running ~30% slower than the same
+# sort in memory. Set per-session via asyncpg's server_settings rather than
+# a Railway/postgresql.conf change, so it's portable and applies locally too.
+engine = create_async_engine(
+    settings.database_url,
+    pool_pre_ping=True,
+    connect_args={"server_settings": {"work_mem": "64MB"}},
+)
 
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 

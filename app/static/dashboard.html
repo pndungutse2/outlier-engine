@@ -6,6 +6,14 @@
 <title>Outlier Intelligence Engine — Dashboard</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="/static/icons/favicon-16.png" />
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+<meta name="theme-color" content="#0c0d10" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="OIE" />
 <style>
   :root {
     --void: oklch(16% 0.006 260); --page: oklch(16% 0.006 260);
@@ -517,6 +525,7 @@
         <span class="live-dot live" id="live-dot"></span>
         <span id="live-text">—</span>
       </div>
+      <button type="button" id="install-btn" class="ghost" hidden onclick="installApp()">Install app</button>
       <button type="button" id="signin-btn" class="ghost" hidden>Sign in</button>
       <button type="button" id="upgrade-btn" class="ghost" hidden>Upgrade</button>
       <div class="account-menu-wrap" id="account-menu-wrap" hidden>
@@ -684,6 +693,12 @@
           <span class="signup-msg" id="alerts-msg"></span>
         </form>
         <div id="alerts-list"></div>
+        <div class="push-row" id="push-row" hidden style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+          <div class="note" style="margin:0 0 8px">Get these on your phone too, not just email — install the app
+            first (see the Install button above) for the notification to actually arrive while it's closed.</div>
+          <button type="button" class="ghost" id="push-enable-btn">Enable push notifications</button>
+          <span class="signup-msg" id="push-msg"></span>
+        </div>
       </div>
 
     </div>
@@ -703,6 +718,14 @@
     <span class="signup-msg" id="signup-msg"></span>
   </form>
   <button type="button" class="signup-close" id="signup-close" aria-label="Dismiss">×</button>
+</div>
+
+<div class="signup-banner" id="ios-install-hint" hidden>
+  <div class="signup-copy">
+    <div class="signup-title">Install this app</div>
+    <div class="signup-sub">Tap Share, then "Add to Home Screen" — Safari doesn't support one-tap install.</div>
+  </div>
+  <button type="button" class="signup-close" id="ios-install-hint-dismiss" aria-label="Dismiss">×</button>
 </div>
 
 <div class="gate-overlay" id="gate-overlay" hidden>
@@ -2298,6 +2321,68 @@ document.getElementById("alerts-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- web push: enable notifications for standing alerts ----------
+function urlBase64ToUint8Array(base64) {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+
+async function initPush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+  let publicKey;
+  try {
+    const r = await fetch("/push/vapid-public-key");
+    ({ public_key: publicKey } = await r.json());
+  } catch { return; }
+  if (!publicKey) return; // not configured server-side — nothing to offer
+  document.getElementById("push-row").hidden = false;
+
+  const reg = await navigator.serviceWorker.ready.catch(() => null);
+  if (reg) {
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      const btn = document.getElementById("push-enable-btn");
+      btn.textContent = "Notifications enabled";
+      btn.disabled = true;
+    }
+  }
+
+  document.getElementById("push-enable-btn").addEventListener("click", async () => {
+    if (!STATE.loggedIn) { showGate(); return; }
+    const btn = document.getElementById("push-enable-btn");
+    const msg = document.getElementById("push-msg");
+    btn.disabled = true;
+    msg.className = "signup-msg"; msg.textContent = "Enabling…";
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        msg.className = "signup-msg bad"; msg.textContent = "Notifications blocked in the browser.";
+        btn.disabled = false;
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+      const r = await fetch("/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subscription.toJSON()),
+      });
+      if (r.status === 401) { showGate(); msg.textContent = ""; btn.disabled = false; return; }
+      if (!r.ok) throw new Error("subscribe failed");
+      msg.className = "signup-msg ok"; msg.textContent = "Enabled.";
+      btn.textContent = "Notifications enabled";
+    } catch {
+      msg.className = "signup-msg bad"; msg.textContent = "Couldn't enable — try again.";
+      btn.disabled = false;
+    }
+  });
+}
+initPush();
+
 // ---------- newsletter signup ----------
 const SIGNUP_DISMISS_KEY = "newsletter_dismissed";
 if (!localStorage.getItem(SIGNUP_DISMISS_KEY)) document.getElementById("signup-banner").hidden = false;
@@ -2606,6 +2691,51 @@ document.getElementById("gate-form").addEventListener("submit", async (e) => {
 updateLiveDot();
 load().then(startPolling);
 checkAuth();
+
+// ---------- PWA: install + service worker ----------
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+  });
+}
+
+let DEFERRED_INSTALL_PROMPT = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  // Chrome/Android only — suppress the browser's own ambient mini-infobar,
+  // show our own "Install" control instead (added to the topbar below).
+  e.preventDefault();
+  DEFERRED_INSTALL_PROMPT = e;
+  const btn = document.getElementById("install-btn");
+  if (btn) btn.hidden = false;
+});
+
+async function installApp() {
+  if (!DEFERRED_INSTALL_PROMPT) return;
+  DEFERRED_INSTALL_PROMPT.prompt();
+  await DEFERRED_INSTALL_PROMPT.userChoice;
+  DEFERRED_INSTALL_PROMPT = null;
+  const btn = document.getElementById("install-btn");
+  if (btn) btn.hidden = true;
+}
+
+// iOS has no beforeinstallprompt API — Safari gives no programmatic
+// install trigger, so the only honest option is telling people how.
+// Shown once per browser (localStorage flag), only when not already
+// running as an installed app.
+(function iosInstallHint() {
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!isIos || isStandalone) return;
+  if (localStorage.getItem("oie_ios_install_hint_dismissed")) return;
+  const hint = document.getElementById("ios-install-hint");
+  if (!hint) return;
+  hint.hidden = false;
+  const dismiss = document.getElementById("ios-install-hint-dismiss");
+  if (dismiss) dismiss.addEventListener("click", () => {
+    hint.hidden = true;
+    localStorage.setItem("oie_ios_install_hint_dismissed", "1");
+  });
+})();
 </script>
 </body>
 </html>

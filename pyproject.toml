@@ -22,6 +22,7 @@ dependencies = [
     "openai>=1.50",        # transcript pipeline tier 3: Whisper "translate" transcription (app/transcribe.py)
     "stripe>=11.0",        # explainer paywall: Checkout, Customer Portal, webhooks (app/billing.py)
     "pillow>=10.4",        # social share-card image rendering (app/social.py)
+    "pywebpush>=2.0",      # web push notifications for standing alerts (app/push.py, app/alerts.py)
 ]
 
 [dependency-groups]

@@ -26,6 +26,16 @@ from sqlalchemy.orm import aliased
 
 from app.models import Channel, OutlierScore, Topic, TopicTrend, Transcript, Video, VideoTopic
 
+# OutlierScore is append-only (a new row every scheduler run, never
+# updated in place) — a "latest score per video" query with no recency
+# bound gets slower every day forever as history accumulates, regardless
+# of indexing (see app/api.py's identical SCORE_RANKING_LOOKBACK_DAYS and
+# its docstring for the measured evidence — this is the same fix applied
+# here since title_pattern_stats runs this exact pattern unconditionally,
+# twice, on every dashboard load, with no cache of its own). 30 days
+# comfortably covers the default 6h refresh_interval_hours.
+SCORE_RANKING_LOOKBACK_DAYS = 30
+
 _NUMBER_RE = re.compile(r"\d")
 _BRACKET_RE = re.compile(r"[\[(]")
 _WORD_RE = re.compile(r"[a-z']+")
@@ -76,10 +86,11 @@ async def title_pattern_stats(
     per-niche, which is why the caller (the dashboard's channel insights
     modal) has its own low-sample guard rather than this function
     fabricating a floor."""
+    score_cutoff = datetime.now(UTC) - timedelta(days=SCORE_RANKING_LOOKBACK_DAYS)
     latest = (
         select(OutlierScore)
         .distinct(OutlierScore.video_id)
-        .where(OutlierScore.method == method)
+        .where(OutlierScore.method == method, OutlierScore.scored_at > score_cutoff)
         .order_by(OutlierScore.video_id, OutlierScore.scored_at.desc())
         .subquery()
     )

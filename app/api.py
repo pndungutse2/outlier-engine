@@ -5,7 +5,7 @@ import asyncio
 import html
 import time
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import (
@@ -31,6 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app import push as push_module
 from app.account import delete_account
 from app.admin_auth import require_admin
 from app.alerts import create_or_update_subscription, delete_subscription, list_subscriptions
@@ -664,14 +665,92 @@ async def settings_page():
     return FileResponse(STATIC_DIR / "settings.html")
 
 
+@router.get("/manifest.json", include_in_schema=False)
+async def pwa_manifest():
+    return FileResponse(STATIC_DIR / "manifest.json", media_type="application/manifest+json")
+
+
+@router.get("/service-worker.js", include_in_schema=False)
+async def pwa_service_worker():
+    # Served at root so its default scope is "/" — covers /dashboard,
+    # /channel/{id}, /video/{id} without needing a Service-Worker-Allowed
+    # header. See app/static/service-worker.js for the caching strategy.
+    return FileResponse(STATIC_DIR / "service-worker.js", media_type="application/javascript")
+
+
+@router.get("/push/vapid-public-key")
+async def push_vapid_public_key():
+    """Public by design — this key isn't secret, it's handed to the browser
+    for PushManager.subscribe({applicationServerKey}). None when push isn't
+    configured (app/config.py's VAPID settings unset) — the frontend hides
+    its "Enable notifications" control in that case rather than erroring."""
+    return {"public_key": settings.vapid_public_key or None}
+
+
+class PushSubscribeIn(BaseModel):
+    endpoint: str
+    keys: dict
+
+
+@router.post("/push/subscribe")
+async def push_subscribe(
+    body: PushSubscribeIn,
+    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await get_current_subscriber(db, session)
+    if sub is None:
+        raise HTTPException(401, "sign in first")
+    await push_module.subscribe(db, sub.id, body.model_dump())
+    return {"ok": True}
+
+
+class PushUnsubscribeIn(BaseModel):
+    endpoint: str
+
+
+@router.post("/push/unsubscribe")
+async def push_unsubscribe(body: PushUnsubscribeIn, db: AsyncSession = Depends(get_db)):
+    # No auth check needed beyond knowing the endpoint itself — this only
+    # ever deletes the row for that specific browser subscription (the
+    # same thing the browser's own PushSubscription.unsubscribe() already
+    # revoked), not an arbitrary subscriber-scoped action.
+    await push_module.unsubscribe(db, body.endpoint)
+    return {"ok": True}
+
+
 # Every open dashboard tab polls this endpoint every 30s independently, and
 # it's ~8 sequential queries on one connection (see the load test that led
-# here) — a short in-process cache means a burst of concurrent pollers
-# shares one computed result instead of each re-querying Postgres. Single
-# uvicorn worker, so a plain dict is enough — no Redis needed at this scale.
-DASHBOARD_CACHE_TTL = 8.0  # seconds
+# here) — an in-process cache means a burst of concurrent pollers shares
+# one computed result instead of each re-querying Postgres. Single uvicorn
+# worker, so a plain dict is enough — no Redis needed at this scale.
+#
+# 5 minutes, not the original 8 seconds: the underlying data only actually
+# changes when a scoring run completes (refresh_interval_hours, default 6h)
+# — an 8s TTL meant almost every real page load recomputed this from
+# scratch, and the query itself is expensive (see alembic/versions/0027).
+# 5 minutes still refreshes several times an hour while making a cache hit
+# the common case instead of the rare one.
+DASHBOARD_CACHE_TTL = 300.0  # seconds
 _dashboard_cache: dict[str | None, tuple[float, dict]] = {}
 _dashboard_cache_locks: dict[str | None, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+# See _compute_dashboard_data's score_stmt — only applied when niche=None
+# (the "all niches" view), where the unscoped video count has grown large
+# enough to dominate the whole payload.
+DASHBOARD_ALL_NICHES_SCORE_LIMIT = 2000
+
+# outlier_scores is append-only — a new row every scheduler run, never
+# updated in place — so a "latest score per video" ranking with no time
+# bound gets slower every day forever as history accumulates, regardless
+# of indexing (confirmed: ~1s at 500K rows, ~4.5s at 2M rows in local
+# testing, scaling roughly linearly with total historical rows, not with
+# how many are actually relevant). 30 days comfortably covers ~120 runs at
+# the default 6h refresh_interval_hours — any video still worth surfacing
+# has certainly been scored well within that window. A video that hasn't
+# been scored in 30+ days silently drops out of "latest score" results,
+# which shouldn't happen under normal scheduler operation.
+SCORE_RANKING_LOOKBACK_DAYS = 30
 
 # Keyword trends tokenize full transcript text (more expensive than the rest
 # of the dashboard query) and the underlying signal moves slowly — new
@@ -1199,6 +1278,8 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
     # (not one reused twice) so each gets its own "rn" column to filter on —
     # reusing the same subquery object for both aliases would make the two
     # rn references ambiguous.
+    score_cutoff = now - timedelta(days=SCORE_RANKING_LOOKBACK_DAYS)
+
     def _ranked_scores():
         return (
             select(
@@ -1210,6 +1291,7 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
                 )
                 .label("rn"),
             )
+            .where(OutlierScore.scored_at > score_cutoff)
             .subquery()
         )
 
@@ -1246,6 +1328,16 @@ async def _compute_dashboard_data(db: AsyncSession, niche: str | None) -> dict:
     )
     if niche is not None:
         score_stmt = score_stmt.where(Channel.niche == niche)
+    else:
+        # Unscoped, this is every scored video across every niche — in
+        # production that's grown to 13,000+ rows (7.9MB of JSON, the
+        # actual cause of a multi-second, multi-megabyte /api/dashboard
+        # load). A single niche stays a reasonable size on its own (the
+        # cap only applies when niche is None); capped well above the
+        # current real outlier count so real breakouts are never at risk
+        # of falling off the list — is_outlier is score-driven, so
+        # outliers cluster at the top of this score-desc order already.
+        score_stmt = score_stmt.limit(DASHBOARD_ALL_NICHES_SCORE_LIMIT)
     score_rows = (await db.execute(score_stmt)).all()
 
     scores = [
