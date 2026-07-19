@@ -106,6 +106,39 @@
   .empty, #status { text-align: center; padding: 40px 16px; color: var(--text-secondary); font-family: var(--mono);
     font-size: 13px; }
   .err { color: var(--critical); }
+
+  /* ---------- mobile ---------- */
+  @media (max-width: 640px) {
+    .layout { flex-direction: column; }
+    /* A slim, fixed bar instead of the full desktop sidebar — no logo,
+       just the two breadcrumbs on one line — hidden entirely on
+       scroll-down via .nav-hidden (see the script at the bottom) so it
+       never competes with content for screen space. */
+    .sidebar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; width: auto; height: auto;
+      flex-direction: row; align-items: center; padding: 12px 16px; gap: 10px;
+      border-right: none; border-bottom: 1px solid var(--border);
+      transform: translateY(0); transition: transform .22s ease; overflow: hidden; }
+    .sidebar.nav-hidden { transform: translateY(-100%); }
+    .brand-row { display: none; }
+    .breadcrumbs { flex-direction: row; flex-wrap: nowrap; gap: 12px; overflow: hidden; }
+    .breadcrumb { padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .main { padding: 66px 16px 40px; max-width: none; }
+    .video-head { gap: 14px; }
+    .video-thumb-lg { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+    .video-head-body { width: 100%; }
+    .video-title-lg { font-size: 17px; }
+
+    .stat-cards { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .stat-card { padding: 12px 14px; }
+    .stat-card .value { font-size: 18px; }
+
+    .insight-card { padding: 18px 16px; }
+    .card { padding: 16px 18px; }
+    .lock-note { flex-direction: column; align-items: stretch; gap: 12px; }
+    .upgrade-btn { width: 100%; padding: 11px 14px; }
+    .explain-btn { width: 100%; padding: 11px 14px; }
+  }
 </style>
 </head>
 <body>
@@ -349,6 +382,25 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});
   });
+}
+
+// Mobile only: hide the fixed top bar on scroll-down, show it again on
+// scroll-up — .nav-hidden only has any visual effect inside the mobile
+// media query, so this is harmless (and skipped) on desktop.
+if (window.matchMedia("(max-width: 640px)").matches) {
+  const navBar = document.querySelector(".sidebar");
+  let lastY = window.scrollY;
+  let ticking = false;
+  window.addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      const y = window.scrollY;
+      navBar.classList.toggle("nav-hidden", y > lastY && y > 80);
+      lastY = y;
+      ticking = false;
+    });
+  }, { passive: true });
 }
 </script>
 </body>
